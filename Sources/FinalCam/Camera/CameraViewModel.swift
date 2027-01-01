@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import CameraEngine
+import CoreGraphics
 import Foundation
 import ImageProcessing
 import Observation
@@ -787,21 +788,31 @@ public final class CameraViewModel {
                 await refreshLatestThumbnail()
             } else {
                 let previousEV = exposureCapabilities.currentEV
-                var burstFrames: [Data] = []
-                burstFrames.reserveCapacity(bracketPlan.frameCount)
+                var burstPayloads: [CapturedPhotoPayload] = []
+                burstPayloads.reserveCapacity(bracketPlan.frameCount)
 
-                for evOffset in bracketPlan.exposureBiasOffsetsEV {
-                    if bracketPlan.mode == .autoHDR {
-                        _ = try? await sessionActor.setExposureBias(previousEV + evOffset)
+                do {
+                    for evOffset in bracketPlan.exposureBiasOffsetsEV {
+                        if bracketPlan.mode == .autoHDR {
+                            _ = try? await sessionActor.setExposureBias(previousEV + evOffset)
+                        }
+                        let frame = try await sessionActor.capturePhoto(flashMode: .off)
+                        burstPayloads.append(frame)
                     }
-                    let frame = try await sessionActor.capturePhoto(flashMode: .off)
-                    burstFrames.append(frame.data)
+                } catch {
+                    if bracketPlan.mode == .autoHDR,
+                       let restored = try? await sessionActor.setExposureBias(previousEV) {
+                        capabilities = restored
+                    }
+                    throw error
                 }
 
-                if bracketPlan.mode == .autoHDR {
-                    capabilities = try? await sessionActor.setExposureBias(previousEV)
+                if bracketPlan.mode == .autoHDR,
+                   let restored = try? await sessionActor.setExposureBias(previousEV) {
+                    capabilities = restored
                 }
 
+                let burstFrames = burstPayloads.map(\.data)
                 let fusionOutput: MultiFrameFusionOutput?
                 if bracketPlan.mode == .autoHDR {
                     fusionOutput = await hdrNightFusionActor.fuseHDR(
@@ -837,15 +848,8 @@ public final class CameraViewModel {
                     }
                     _ = try await libraryService.saveCapturedPhoto(fusedPayload)
                     await refreshLatestThumbnail()
-                } else if let fallbackData = burstFrames.first {
-                    let fallbackPayload = CapturedPhotoPayload(
-                        data: fallbackData,
-                        fileExtension: "jpg",
-                        isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
-                        capturedAt: Date(),
-                        verifiedFormat: .jpeg,
-                        isRawPhoto: false
-                    )
+                } else if let fallbackPayload = burstPayloads.first {
+                    lastVerifiedCaptureFormat = fallbackPayload.verifiedFormat
                     _ = try await libraryService.saveCapturedPhoto(fallbackPayload)
                     await refreshLatestThumbnail()
                 }

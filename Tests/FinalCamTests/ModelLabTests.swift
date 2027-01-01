@@ -9,10 +9,11 @@ final class ModelLabTests: XCTestCase {
         XCTAssertTrue(ModelLicenseGuard.isPermitted(licenseIdentifier: "BSD-3-Clause"))
         XCTAssertTrue(ModelLicenseGuard.isPermitted(licenseIdentifier: "Apple System Framework"))
 
-        // Forbidden licenses must always be rejected
-        XCTAssertFalse(ModelLicenseGuard.isPermitted(licenseIdentifier: "MITNC-1.0"))
+        // Non-commercial, copyleft, and research-only licenses must always be rejected.
+        XCTAssertFalse(ModelLicenseGuard.isPermitted(licenseIdentifier: "NonCommercial-1.0"))
         XCTAssertFalse(ModelLicenseGuard.isPermitted(licenseIdentifier: "CC-BY-NC-4.0"))
         XCTAssertFalse(ModelLicenseGuard.isPermitted(licenseIdentifier: "Apple AMLR"))
+        XCTAssertFalse(ModelLicenseGuard.isPermitted(licenseIdentifier: "GPL-3.0"))
         XCTAssertFalse(ModelLicenseGuard.isPermitted(licenseIdentifier: "Proprietary"))
     }
 
@@ -23,7 +24,7 @@ final class ModelLabTests: XCTestCase {
             XCTAssertFalse(model.displayName.contains("Base"))
             XCTAssertFalse(model.displayName.contains("Large"))
             XCTAssertFalse(model.displayName.contains("Giant"))
-            XCTAssertFalse(model.id.lowercased().contains("styleport"))
+            XCTAssertFalse(model.id.lowercased().contains("noncommercial"))
         }
     }
 

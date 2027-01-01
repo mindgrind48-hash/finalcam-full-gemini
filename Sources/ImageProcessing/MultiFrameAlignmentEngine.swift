@@ -23,7 +23,7 @@ internal enum MultiFrameAlignmentEngine {
 
         do {
             try handler.perform([request])
-            guard let observation = request.results?.first as? VNImageTranslationAlignmentObservation else {
+            guard let observation = request.results?.first else {
                 // Uniform or featureless synthetic frames may yield no observation; keep unshifted.
                 return FrameAlignmentOutcome(
                     alignedImage: candidate.cropped(to: reference.extent),

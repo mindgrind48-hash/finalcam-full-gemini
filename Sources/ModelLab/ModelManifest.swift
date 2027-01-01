@@ -46,8 +46,8 @@ public enum PermittedModelLicense: String, Sendable, Equatable, Codable {
     case appleSystemAPI = "Apple System Framework"
 }
 
-/// Runtime license guard ensuring restricted, non-commercial, or AI-restrictive licenses
-/// (such as MITNC-1.0, CC-BY-NC-4.0, or research-only weights) can never enter Model Lab.
+/// Runtime license guard ensuring restricted, non-commercial, AI-restrictive, or
+/// research-only licenses can never enter Model Lab.
 public enum ModelLicenseGuard {
     private static let allowedIdentifiers: Set<String> = [
         "MIT",
@@ -106,7 +106,8 @@ public struct ModelDescriptor: Identifiable, Sendable, Equatable, Codable {
 }
 
 /// Audited catalog of built-in Apple pipelines and permissive optional Core ML models.
-/// Never includes MITNC-1.0, CC-BY-NC-4.0 (e.g. Depth Anything V2 Base/Large/Giant), or research-only weights.
+/// Strictly excludes non-commercial (e.g. Depth Anything V2 Base/Large/Giant), AI-restrictive,
+/// and research-only model weights.
 public enum ModelCatalog {
     public static let allModels: [ModelDescriptor] = [
         ModelDescriptor(
@@ -127,7 +128,7 @@ public enum ModelCatalog {
             license: .appleSystemAPI,
             sourceRepository: "Vision.framework",
             estimatedSizeMB: 0,
-            summary: "On-device VNGeneratePersonSegmentationRequest fallback for foreground/hair separation."
+            summary: "On-device person segmentation fallback for foreground and fine-hair separation."
         ),
         ModelDescriptor(
             id: "apple.coreml.depth_anything_v2_small",

@@ -1,3 +1,4 @@
+# FinalCam Phase 10 Batch 10.1 File Manifest
 .github/workflows/ios-ci.yml
 .gitignore
 LICENSE
@@ -20,6 +21,7 @@ Sources/FinalCam/App/FinalCamApp.swift
 Sources/FinalCam/Camera/CameraPreviewView.swift
 Sources/FinalCam/Camera/CameraViewModel.swift
 Sources/FinalCam/Gallery/BasicGalleryView.swift
+Sources/FinalCam/Gallery/PhotoEditorView.swift
 Sources/FinalCam/Gallery/PhotoLibraryService.swift
 Sources/FinalCam/Permissions/PermissionGateView.swift
 Sources/FinalCam/Permissions/PermissionManager.swift
@@ -28,6 +30,7 @@ Sources/FinalCam/Views/ModelLabView.swift
 Sources/FinalCam/Views/RootShellView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
+Sources/ImageProcessing/EditHistoryStore.swift
 Sources/ImageProcessing/ExposureFusionEngine.swift
 Sources/ImageProcessing/HDRNightModels.swift
 Sources/ImageProcessing/ImageEditRecipe.swift
@@ -54,6 +57,7 @@ Tests/FinalCamTests/CameraZoomTests.swift
 Tests/FinalCamTests/HDRNightTests.swift
 Tests/FinalCamTests/ImageProcessingTests.swift
 Tests/FinalCamTests/ModelLabTests.swift
+Tests/FinalCamTests/NonDestructiveEditorTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift

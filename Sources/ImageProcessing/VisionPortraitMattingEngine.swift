@@ -19,7 +19,7 @@ internal enum VisionPortraitMattingEngine {
         let handler = VNImageRequestHandler(ciImage: sourceImage, options: [:])
         do {
             try handler.perform([request])
-            guard let observation = request.results?.first as? VNPixelBufferObservation else {
+            guard let observation = request.results?.first else {
                 return nil
             }
 
@@ -31,8 +31,10 @@ internal enum VisionPortraitMattingEngine {
 
             let scaleX = targetExtent.width / rawMask.extent.width
             let scaleY = targetExtent.height / rawMask.extent.height
+            let alignTransform = CGAffineTransform(translationX: targetExtent.origin.x, y: targetExtent.origin.y)
+                .scaledBy(x: scaleX, y: scaleY)
             var scaledMask = rawMask
-                .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+                .transformed(by: alignTransform)
                 .cropped(to: targetExtent)
 
             // Subtle hair-edge feathering prevents harsh binary cutout halos around fine hair strands.

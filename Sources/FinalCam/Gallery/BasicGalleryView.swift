@@ -1,7 +1,8 @@
+import CoreGraphics
 import SwiftUI
 import UIKit
 
-/// Basic Phase 3 PhotoKit gallery browser showing FinalCam captures with full-screen viewer.
+/// PhotoKit gallery browser showing FinalCam captures with metadata badges and non-destructive editor access.
 public struct BasicGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     let libraryService: PhotoLibraryService
@@ -56,14 +57,24 @@ public struct BasicGalleryView: View {
                 }
             }
             .task {
-                assets = await libraryService.fetchRecentAssets(limit: 120)
-                isLoading = false
+                await reloadAssets()
             }
             .sheet(item: $selectedAsset) { asset in
-                GalleryDetailView(asset: asset, libraryService: libraryService)
+                GalleryDetailView(
+                    asset: asset,
+                    libraryService: libraryService,
+                    onGalleryUpdated: {
+                        Task { await reloadAssets() }
+                    }
+                )
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func reloadAssets() async {
+        assets = await libraryService.fetchRecentAssets(limit: 120)
+        isLoading = false
     }
 }
 
@@ -73,12 +84,20 @@ private struct GalleryThumbnailCell: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottomTrailing) {
             Color.white.opacity(0.08)
             if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+            }
+            if asset.isVideo {
+                Image(systemName: "video.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.white)
+                    .padding(5)
+                    .background(.black.opacity(0.6), in: Circle())
+                    .padding(5)
             }
         }
         .aspectRatio(1, contentMode: .fit)
@@ -96,24 +115,51 @@ private struct GalleryDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let asset: GalleryAssetItem
     let libraryService: PhotoLibraryService
+    let onGalleryUpdated: () -> Void
+
     @State private var fullImage: UIImage?
+    @State private var showEditor: Bool = false
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                if let fullImage {
-                    Image(uiImage: fullImage)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ProgressView()
+            VStack(spacing: 0) {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    if let fullImage {
+                        Image(uiImage: fullImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ProgressView()
+                    }
                 }
+
+                HStack {
+                    Label(asset.isVideo ? "Video" : "Photo", systemImage: asset.isVideo ? "video" : "photo")
+                    Spacer()
+                    Text(asset.resolutionLabel)
+                        .monospacedDigit()
+                    Spacer()
+                    Text(asset.creationDate.formatted(date: .abbreviated, time: .shortened))
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color(white: 0.08))
             }
-            .navigationTitle("\(asset.pixelWidth) × \(asset.pixelHeight)")
+            .navigationTitle(asset.resolutionLabel)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if !asset.isVideo {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Edit") {
+                            showEditor = true
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") {
                         dismiss()
@@ -124,6 +170,13 @@ private struct GalleryDetailView: View {
                 fullImage = await libraryService.loadImage(
                     for: asset.id,
                     targetSize: CGSize(width: 2048, height: 2048)
+                )
+            }
+            .fullScreenCover(isPresented: $showEditor) {
+                PhotoEditorView(
+                    asset: asset,
+                    libraryService: libraryService,
+                    onSavedCopy: onGalleryUpdated
                 )
             }
         }

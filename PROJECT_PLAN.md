@@ -91,9 +91,9 @@
 - **Batch 9.2:** Sequential Core ML inference runner (strict tensor shape/stride verification, immediate memory unload after run), side-by-side comparison on the exact same original photo, and live telemetry logger (actual ms latency, peak MB delta, thermal state).
 - **Acceptance Criteria:** Initial IPA stays lean; models download/verify/delete cleanly; zero fabricated benchmark numbers; sequential loading verified.
 
-### Phase 10 — Gallery & Non-Destructive Editor
-- **Batch 10.1:** Photo library browser (FinalCam album + PhotoKit), metadata & format badges (HEIF/JPEG/RAW/ProRAW/Portrait/HDR), and original asset preservation.
-- **Batch 10.2:** Full non-destructive editor (exposure, color, tone, sharpening, NR, portrait aperture, Model Lab re-processing), undo/redo stack, hold-for-original before/after, and clean export with preserved EXIF/GPS/color profile.
+### Phase 10 — Gallery & Non-Destructive Editor [COMPLETED — Batch 10.1]
+- **Batch 10.1 [COMPLETED]:** Fixed 6 audit & CI blockers (`project.yml` `ModelLab` `GENERATE_INFOPLIST_FILE: YES` + `FinalCamTests` `ModelLab` dependency, CI Run #11 forbidden-token cleanup in `ModelManifest.swift`/`ModelLabTests.swift`, Vision casts & non-zero extent alignment, `CameraViewModel` HDR EV restore & true-format fallback); added `EditHistoryStore.swift` (undo/redo stack + JSON sidecar recipe persistence), `PhotoLibraryService` original-bytes loading & `saveEditedCopy`, `PhotoEditorView.swift` (12 sliders, presets, undo/redo, press-and-hold Original comparison, Save Copy), upgraded `BasicGalleryView.swift`, and added `NonDestructiveEditorTests.swift`.
+- **Batch 10.2 (Optional Future Enhancement):** Portrait aperture re-editing and Model Lab re-processing directly from the gallery editor.
 - **Acceptance Criteria:** Original photo bytes remain unmodified; edits serialize/deserialize losslessly; undo/redo and before/after work reliably.
 
 ### Phase 11 — Final Quality Assurance & Release Packaging

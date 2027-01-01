@@ -1,5 +1,6 @@
 @preconcurrency import Photos
 import CameraEngine
+import CoreGraphics
 import Foundation
 import SharedCore
 import UIKit
@@ -10,12 +11,24 @@ public struct GalleryAssetItem: Identifiable, Sendable, Equatable {
     public let creationDate: Date
     public let pixelWidth: Int
     public let pixelHeight: Int
+    public let isVideo: Bool
 
-    public init(id: String, creationDate: Date, pixelWidth: Int, pixelHeight: Int) {
+    public init(
+        id: String,
+        creationDate: Date,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        isVideo: Bool = false
+    ) {
         self.id = id
         self.creationDate = creationDate
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
+        self.isVideo = isVideo
+    }
+
+    public var resolutionLabel: String {
+        "\(pixelWidth) × \(pixelHeight)"
     }
 }
 
@@ -52,6 +65,38 @@ public actor PhotoLibraryService {
 
         let createdLocalID = idBox.get()
         AppLogger.gallery.info("Saved \(payload.verifiedFormat.displayLabel, privacy: .public) asset \(createdLocalID, privacy: .public)")
+        return createdLocalID
+    }
+
+    /// Saves a non-destructively edited JPEG copy as a new asset in the FinalCam album
+    /// so the original captured photo remains completely untouched.
+    public func saveEditedCopy(jpegData: Data, sourceIdentifier: String) async throws -> String {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            throw CameraError.photoLibraryPermissionDenied
+        }
+
+        let album = try await ensureFinalCamAlbum()
+        let idBox = LockedValueBox<String>("")
+        let timestamp = Int(Date().timeIntervalSince1970)
+
+        try await PHPhotoLibrary.shared().performChanges {
+            let creationRequest = PHAssetCreationRequest.forAsset()
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = "FinalCam_Edited_\(timestamp).jpg"
+            creationRequest.addResource(with: .photo, data: jpegData, options: options)
+
+            if let placeholder = creationRequest.placeholderForCreatedAsset {
+                idBox.set(placeholder.localIdentifier)
+                if let album,
+                   let albumChangeRequest = PHAssetCollectionChangeRequest(for: album) {
+                    albumChangeRequest.addAssets([placeholder] as NSFastEnumeration)
+                }
+            }
+        }
+
+        let createdLocalID = idBox.get()
+        AppLogger.gallery.info("Saved edited copy \(createdLocalID, privacy: .public) from source \(sourceIdentifier, privacy: .public)")
         return createdLocalID
     }
 
@@ -120,7 +165,8 @@ public actor PhotoLibraryService {
                     id: asset.localIdentifier,
                     creationDate: asset.creationDate ?? .distantPast,
                     pixelWidth: asset.pixelWidth,
-                    pixelHeight: asset.pixelHeight
+                    pixelHeight: asset.pixelHeight,
+                    isVideo: asset.mediaType == .video
                 )
             )
         }
@@ -146,6 +192,24 @@ public actor PhotoLibraryService {
                 options: options
             ) { image, _ in
                 guardBox.resume(returning: image)
+            }
+        }
+    }
+
+    /// Loads the original full-resolution photo bytes for non-destructive editing without mutating the asset.
+    public func loadOriginalPhotoData(for localIdentifier: String) async -> Data? {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let asset = assets.firstObject, asset.mediaType == .image else { return nil }
+
+        let options = PHImageRequestOptions()
+        options.version = .original
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+
+        return await withCheckedContinuation { continuation in
+            let guardBox = OnceContinuationBox<Data?>(continuation: continuation)
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                guardBox.resume(returning: data)
             }
         }
     }
