@@ -122,7 +122,9 @@ All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model
   - **Batch 12.1 (Three-Band Guided Filtering) [COMPLETED — Build 21, awaiting CI]:** `SkinTexture.metal`, `SkinGuidedFilterModels.swift`, `ThreeBandSkinFilterEngine.swift`, updated `MetalShaderRegistry.swift`, `SkinGuidedFilterTests.swift`.
   - **Batch 12.2 (Facial Landmark Protection) [COMPLETED — Build 22, awaiting CI]:** `FacialLandmarkDetector.swift`, `SkinProtectionMaskGenerator.swift`, `SkinRednessReducer.swift`, `FacialLandmarkProtectionTests.swift`.
   - **Batch 12.3 (Skin Processing Integration) [COMPLETED — Build 23, awaiting CI]:** `SkinProcessingPipeline.swift`, `SkinSmoothingControlsView.swift`, updated `ImageEditRecipe.swift`, `SkinIntegrationRegressionTests.swift`.
-- **Phase 13 — On-Demand AI Model Downloads & Core ML [PENDING]**
+- **Phase 13 — On-Demand AI Model Downloads & Core ML [COMPLETED]**
+  - **Batch 13.1 (On-Demand Model Package Download, Integrity & Storage Engine) [COMPLETED — Build 25, awaiting CI]:** `ModelPackageManifest.swift`, `OnDemandModelDownloader.swift`, `ModelStorageInventory.swift`, `CoreMLModelLoader.swift`, `OnDemandModelDownloadTests.swift`.
+  - **Batch 13.2 (Core ML Inference Adapters, A/B Telemetry & Model Lab UI) [COMPLETED — Build 26, awaiting CI]:** `CoreMLImageAdapter.swift`, `ModelComparisonRunner.swift`, `ModelLabViewModel.swift`, updated `ModelLabView.swift`, `CoreMLInferenceAndComparisonTests.swift`.
 - **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [PENDING]**
 - **Phase 15 — Pro Viewfinder & Hardware Camera Controls [PENDING]**
 - **Phase 16 — Advanced Editor, Settings & Diagnostics [PENDING]**

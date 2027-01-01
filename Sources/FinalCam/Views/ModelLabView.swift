@@ -2,14 +2,10 @@ import ModelLab
 import SwiftUI
 
 /// Model Lab sheet for inspecting Apple Native, Apple Vision, and audited permissive optional
-/// Core ML models, their licenses, and local install/cleanup status.
+/// Core ML models, real on-disk storage usage, and sequential A/B comparison telemetry.
 public struct ModelLabView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedTier: ModelExecutionTier = .autoBest
-    @State private var installStates: [String: ModelInstallState] = [:]
-    @State private var statusMessage: String?
-
-    private let downloadManager = ModelDownloadManager()
+    @State private var viewModel = ModelLabViewModel()
 
     public init() {}
 
@@ -17,7 +13,7 @@ public struct ModelLabView: View {
         NavigationStack {
             List {
                 Section("Execution Tier") {
-                    Picker("Tier", selection: $selectedTier) {
+                    Picker("Tier", selection: $viewModel.selectedTier) {
                         ForEach(ModelExecutionTier.allCases) { tier in
                             Text(tier.displayName).tag(tier)
                         }
@@ -29,7 +25,38 @@ public struct ModelLabView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if let statusMessage {
+                Section("On-Device Model Storage") {
+                    let usedMB = Double(viewModel.storageSummary.totalInstalledBytes) / (1024.0 * 1024.0)
+                    let quotaMB = Double(viewModel.storageSummary.quotaBytes) / (1024.0 * 1024.0)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Installed Optional Models")
+                                .font(.subheadline)
+                            Spacer()
+                            Text(String(format: "%.1f / %.0f MB", usedMB, quotaMB))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: viewModel.storageSummary.quotaUtilizationFraction)
+                    }
+
+                    if viewModel.storageSummary.orphanedStagingFileCount > 0 {
+                        Button("Clean \(viewModel.storageSummary.orphanedStagingFileCount) Interrupted Staging File(s)") {
+                            Task { await viewModel.pruneOrphanedStagingFiles() }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+
+                    if viewModel.storageSummary.totalInstalledBytes > 0 {
+                        Button("Purge All Optional Models", role: .destructive) {
+                            Task { await viewModel.purgeAllOptionalModels() }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
+
+                if let statusMessage = viewModel.statusMessage {
                     Section {
                         Text(statusMessage)
                             .font(.caption)
@@ -37,8 +64,34 @@ public struct ModelLabView: View {
                     }
                 }
 
+                if let comparison = viewModel.latestComparison, !comparison.entries.isEmpty {
+                    Section("Latest Sequential A/B Telemetry") {
+                        ForEach(comparison.entries) { entry in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(entry.modelDisplayName)
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Text(entry.succeeded ? String(format: "%.1f ms", entry.measuredLatencyMilliseconds) : "Aborted")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(entry.succeeded ? .green : .red)
+                                }
+                                HStack {
+                                    Text("Thermal: \(entry.thermalStateLabel)")
+                                    Spacer()
+                                    let deltaKB = Double(entry.measuredMemoryHeadroomDeltaBytes) / 1024.0
+                                    Text(String(format: "RAM Δ: %.0f KB", deltaKB))
+                                }
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
                 Section("Audited Model Catalog") {
-                    ForEach(ModelCatalog.models(for: selectedTier)) { model in
+                    ForEach(ModelCatalog.models(for: viewModel.selectedTier)) { model in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(model.displayName)
@@ -76,14 +129,14 @@ public struct ModelLabView: View {
                 }
             }
             .task {
-                await refreshStates()
+                await viewModel.refresh()
             }
         }
     }
 
     @ViewBuilder
     private func installStatusView(for model: ModelDescriptor) -> some View {
-        let state = installStates[model.id] ?? (model.requiresDownload ? .notInstalled : .builtIn)
+        let state = viewModel.installStates[model.id] ?? (model.requiresDownload ? .notInstalled : .builtIn)
         switch state {
         case .builtIn:
             Text("Built-In")
@@ -99,15 +152,7 @@ public struct ModelLabView: View {
                 .foregroundStyle(.blue)
         case .installed:
             Button("Remove", role: .destructive) {
-                Task {
-                    do {
-                        try await downloadManager.deleteModel(model)
-                        await refreshStates()
-                        statusMessage = "Removed \(model.displayName) from local storage."
-                    } catch {
-                        statusMessage = error.localizedDescription
-                    }
-                }
+                Task { await viewModel.removeModel(model) }
             }
             .font(.caption2.weight(.semibold))
         case .failed(let message):
@@ -115,13 +160,5 @@ public struct ModelLabView: View {
                 .font(.caption2)
                 .foregroundStyle(.red)
         }
-    }
-
-    private func refreshStates() async {
-        var updated: [String: ModelInstallState] = [:]
-        for model in ModelCatalog.allModels {
-            updated[model.id] = await downloadManager.state(for: model)
-        }
-        installStates = updated
     }
 }

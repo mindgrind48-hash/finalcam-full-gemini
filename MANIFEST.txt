@@ -1,5 +1,5 @@
-FinalCam Release 1.0.0 (Build 24) - File Manifest
-Total tracked files: 125
+FinalCam Release 1.0.0 (Build 26) - File Manifest
+Total tracked files: 134
 
 .github/workflows/ios-ci.yml
 .gitignore
@@ -33,6 +33,7 @@ Sources/FinalCam/Permissions/PermissionGateView.swift
 Sources/FinalCam/Permissions/PermissionManager.swift
 Sources/FinalCam/Resources/Info.plist
 Sources/FinalCam/Views/ModelLabView.swift
+Sources/FinalCam/Views/ModelLabViewModel.swift
 Sources/FinalCam/Views/RootShellView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
@@ -83,8 +84,14 @@ Sources/ImageProcessing/ToneMapping/ToneMappingModels.swift
 Sources/ImageProcessing/Vault/CaptureFirstVaultStore.swift
 Sources/ImageProcessing/Vault/CaptureVaultModels.swift
 Sources/ImageProcessing/VisionPortraitMattingEngine.swift
+Sources/ModelLab/CoreMLImageAdapter.swift
+Sources/ModelLab/CoreMLModelLoader.swift
+Sources/ModelLab/ModelComparisonRunner.swift
 Sources/ModelLab/ModelDownloadManager.swift
 Sources/ModelLab/ModelManifest.swift
+Sources/ModelLab/ModelPackageManifest.swift
+Sources/ModelLab/ModelStorageInventory.swift
+Sources/ModelLab/OnDemandModelDownloader.swift
 Sources/ModelLab/SequentialModelRunner.swift
 Sources/SharedCore/AppLogger.swift
 Sources/SharedCore/CameraError.swift
@@ -100,6 +107,7 @@ Tests/FinalCamTests/CameraFocusTests.swift
 Tests/FinalCamTests/CameraFrontCapabilitiesTests.swift
 Tests/FinalCamTests/CameraVideoTests.swift
 Tests/FinalCamTests/CameraZoomTests.swift
+Tests/FinalCamTests/CoreMLInferenceAndComparisonTests.swift
 Tests/FinalCamTests/DepthProcessingTests.swift
 Tests/FinalCamTests/FacialLandmarkProtectionTests.swift
 Tests/FinalCamTests/HDRNightTests.swift
@@ -110,6 +118,7 @@ Tests/FinalCamTests/MetalFoundationTests.swift
 Tests/FinalCamTests/ModelLabTests.swift
 Tests/FinalCamTests/NativeDepthCaptureTests.swift
 Tests/FinalCamTests/NonDestructiveEditorTests.swift
+Tests/FinalCamTests/OnDemandModelDownloadTests.swift
 Tests/FinalCamTests/OpticalBokehTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift

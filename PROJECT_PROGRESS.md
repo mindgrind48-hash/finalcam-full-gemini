@@ -1,7 +1,7 @@
 # FinalCam — Project Progress
 
-**Last Updated:** 2027-01-01  
-**Release Version:** `1.0.0` (Build `24`)  
+**Last Updated:** 2027-01-02  
+**Release Version:** `1.0.0` (Build `26`)  
 **Active Repository:** `https://github.com/mindgrind48-hash/finalcam-full-gemini`  
 **Bundle Identifier:** `com.mindgrind.freshcam`  
 **CI Runner & Toolchain:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (`Xcode 27.3`, `iPhoneOS27.3.sdk`, `xcode-27.3-metal.tar.zst`) + `XcodeGen 2.48.0`
@@ -25,6 +25,22 @@
 
 ---
 
+- **Master Roadmap Phase 13 — On-Demand AI Model Downloads & Core ML (ALL 2 BATCHES COMPLETED):**
+  - **Batch 13.1 (On-Demand Model Package Download, Integrity & Storage Engine — Build `25`, COMPLETED):**
+    1. **Versioned Remote Manifest & Integrity Contract (`Sources/ModelLab/ModelPackageManifest.swift`):** Added `ModelPackageArtifact`, `ModelManifestFeed` JSON decoder/validator (enforcing `ModelLicenseGuard`, HTTPS-only URLs, 64-hex SHA-256, positive byte counts, and unique IDs), and `ModelStorageQuota`.
+    2. **Resumable On-Demand Downloader (`Sources/ModelLab/OnDemandModelDownloader.swift`):** Added `OnDemandModelDownloader` actor with injectable `ModelDownloadTransport`, `URLSession` streaming transport, live progress snapshots, quota enforcement, clean cancellation, `.part` staging, and 64 KB chunked streaming `CryptoKit.SHA256` verification.
+    3. **Local Storage Inventory & Orphan Cleanup (`Sources/ModelLab/ModelStorageInventory.swift`):** Added `ModelStorageInventory` actor reporting measured on-disk byte counts per model, quota utilization, orphan `.part` pruning, and full optional-model purge.
+    4. **Core ML Compiled Model Cache & Tensor Validator (`Sources/ModelLab/CoreMLModelLoader.swift`):** Added `CoreMLModelLoader` actor managing `.mlmodelc` compilation caching, `CoreMLComputePreference` -> `MLComputeUnits` mapping, strict input/output tensor shape validation, and scoped load-then-immediate-unload execution.
+    5. **Unit Tests (`Tests/FinalCamTests/OnDemandModelDownloadTests.swift`):** Verified manifest validation, streaming SHA-256 verification & corrupt-staging cleanup, orphan `.part` pruning & storage accounting, and Core ML tensor-schema & compute-unit checks.
+  - **Batch 13.2 (Core ML Inference Adapters, A/B Telemetry & Model Lab UI — Build `26`, COMPLETED):**
+    1. **Core ML Image & Tensor Adapter (`Sources/ModelLab/CoreMLImageAdapter.swift`):** Added bilinear RGBA Float32 -> NCHW/NHWC `MLMultiArray` preprocessing with per-channel normalization and single-channel depth/matte decoding with NaN/Inf sanitization.
+    2. **Sequential A/B Comparison & Telemetry Runner (`Sources/ModelLab/ModelComparisonRunner.swift`):** Added `ModelComparisonRunner` actor executing candidate models strictly one at a time on the exact same original photo with real wall-clock latency, `os_proc_available_memory()` Jetsam headroom delta, thermal state, and SHA-256 output digests.
+    3. **Model Lab View Model (`Sources/FinalCam/Views/ModelLabViewModel.swift`):** Added `@MainActor @Observable` view model coordinating install states, live on-disk storage summary, orphan `.part` cleanup, optional-model purge, and sequential A/B telemetry.
+    4. **Upgraded Model Lab UI (`Sources/FinalCam/Views/ModelLabView.swift`):** Added On-Device Model Storage quota meter, staging cleanup & purge actions, and Latest Sequential A/B Telemetry section.
+    5. **Unit Tests (`Tests/FinalCamTests/CoreMLInferenceAndComparisonTests.swift`):** Verified NCHW/NHWC preprocessing, NaN-safe depth map decoding, sequential A/B telemetry, and `.critical` thermal abort.
+
+---
+
 ## Current Build & Test Status
 
 - **CI Run #14 (Xcode 27.3, Release iOS App):** **PASSED (`** BUILD SUCCEEDED **`)** for all 5 production targets.
@@ -41,4 +57,4 @@
 
 ## Known Errors / Blockers
 
-- Awaiting GitHub Actions CI run confirmation on `main` for Build `24`.
+- Awaiting GitHub Actions CI run confirmation on `main` for Build `26`.
