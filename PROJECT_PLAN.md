@@ -76,8 +76,8 @@
 - **Batch 6.2:** Edge-aware sharpening, luminance/chroma noise reduction, subtle optical film grain, and frequency-separation skin smoothing with pore/hair texture protection.
 - **Acceptance Criteria:** Metal shaders compile cleanly; deterministic unit tests validate non-clipping tone curves, texture preservation, and zero plastic skin over-smoothing.
 
-### Phase 7 — HDR & Night Photography
-- **Batch 7.1:** Multi-frame bracket/burst capture manager (respecting ProRAW/bracket mutual exclusion and bounded frame buffers).
+### Phase 7 — HDR & Night Photography [COMPLETED — Batch 7.1]
+- **Batch 7.1 [COMPLETED]:** Fixed `ExposureController.swift` CI Float/Double `Swift.max` error; added `HDRNightModels.swift`, `MultiFrameAlignmentEngine.swift` (Vision translational registration + motion ghost rejection), `ExposureFusionEngine.swift` (`HDRNightFusionActor` for HDR highlight/shadow fusion & Night temporal frame averaging), viewfinder `Std`/`HDR`/`Night` toggle with RAW/ProRAW mutual-exclusion guard, and `HDRNightTests.swift`.
 - **Batch 7.2:** Metal pyramidal frame alignment (ECC/phase-correlation), ghost rejection mask, Mertens-style exposure fusion, and handheld Night multi-frame temporal denoising.
 - **Acceptance Criteria:** Burst pipeline runs within bounded memory ceiling, aborts gracefully under `.critical` thermal pressure, and preserves original frames.
 

@@ -13,6 +13,7 @@ public final class CameraViewModel {
     public let sessionActor: CameraSessionActor
     public let libraryService: PhotoLibraryService
     public let imageProcessor: ImageProcessingActor
+    public let hdrNightFusionActor: HDRNightFusionActor
 
     public private(set) var sessionState: CameraSessionState = .idle
     public private(set) var activePosition: CameraPosition = .back
@@ -43,6 +44,10 @@ public final class CameraViewModel {
 
     // Non-destructive look preset (Batch 6.1 — originals remain untouched)
     public private(set) var activeLookPreset: ProcessingPreset = .natural
+
+    // Multi-frame HDR & Night computational mode (Batch 7.1)
+    public private(set) var computationalMode: ComputationalCaptureMode = .standard
+    public private(set) var lastFusionSummary: String?
 
     private var pinchStartDeviceZoom: Double?
     private var reticleHideTask: Task<Void, Never>?
@@ -206,11 +211,13 @@ public final class CameraViewModel {
     public init(
         sessionActor: CameraSessionActor = CameraSessionActor(),
         libraryService: PhotoLibraryService = PhotoLibraryService(),
-        imageProcessor: ImageProcessingActor = ImageProcessingActor()
+        imageProcessor: ImageProcessingActor = ImageProcessingActor(),
+        hdrNightFusionActor: HDRNightFusionActor = HDRNightFusionActor()
     ) {
         self.sessionActor = sessionActor
         self.libraryService = libraryService
         self.imageProcessor = imageProcessor
+        self.hdrNightFusionActor = hdrNightFusionActor
     }
 
     public func start() async {
@@ -252,9 +259,29 @@ public final class CameraViewModel {
         errorBanner = nil
         do {
             capabilities = try await sessionActor.setPhotoFormat(next)
+            if next.isRawContainer && computationalMode != .standard {
+                computationalMode = .standard
+            }
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    // MARK: - HDR & Night Multi-Frame Mode (Batch 7.1)
+
+    public var isComputationalModeAvailable: Bool {
+        !activePhotoFormat.isRawContainer
+    }
+
+    public func cycleComputationalMode() {
+        guard !isCapturing, !isSwitchingCamera else { return }
+        guard isComputationalModeAvailable else {
+            computationalMode = .standard
+            errorBanner = "Multi-frame HDR/Night is unavailable while RAW or ProRAW is active."
+            return
+        }
+        errorBanner = nil
+        computationalMode = computationalMode.next()
     }
 
     // MARK: - Non-Destructive Look Preset (Batch 6.1)
@@ -682,24 +709,100 @@ public final class CameraViewModel {
         triggerShutterFlash()
         let activeFlash = supportsFlash ? flashPreference : .off
 
+        let bracketPlan = CaptureBracketPlan.plan(
+            for: computationalMode,
+            isRawOrProRAWActive: activePhotoFormat.isRawContainer,
+            thermalState: ProcessInfo.processInfo.thermalState
+        )
+        if let notice = bracketPlan.mutualExclusionNotice {
+            errorBanner = notice
+        }
+
         do {
-            let payload = try await sessionActor.capturePhoto(flashMode: activeFlash)
-            lastVerifiedCaptureFormat = payload.verifiedFormat
-            // Always save the original untouched capture bytes first.
-            _ = try await libraryService.saveCapturedPhoto(payload)
-            if activeLookPreset != .natural,
-               !payload.verifiedFormat.isRawContainer,
-               ProcessInfo.processInfo.thermalState != .critical,
-               let styledCG = await imageProcessor.renderCGImage(
-                   from: payload.data,
-                   recipe: activeLookPreset.recipe,
-                   maxDimension: 320
-               ) {
-                latestThumbnail = UIImage(cgImage: styledCG)
-            } else if let previewImage = UIImage(data: payload.data) {
-                latestThumbnail = previewImage
+            if bracketPlan.mode == .standard || bracketPlan.frameCount <= 1 {
+                let payload = try await sessionActor.capturePhoto(flashMode: activeFlash)
+                lastVerifiedCaptureFormat = payload.verifiedFormat
+                lastFusionSummary = nil
+                // Always save the original untouched capture bytes first.
+                _ = try await libraryService.saveCapturedPhoto(payload)
+                if activeLookPreset != .natural,
+                   !payload.verifiedFormat.isRawContainer,
+                   ProcessInfo.processInfo.thermalState != .critical,
+                   let styledCG = await imageProcessor.renderCGImage(
+                       from: payload.data,
+                       recipe: activeLookPreset.recipe,
+                       maxDimension: 320
+                   ) {
+                    latestThumbnail = UIImage(cgImage: styledCG)
+                } else if let previewImage = UIImage(data: payload.data) {
+                    latestThumbnail = previewImage
+                }
+                await refreshLatestThumbnail()
+            } else {
+                let previousEV = exposureCapabilities.currentEV
+                var burstFrames: [Data] = []
+                burstFrames.reserveCapacity(bracketPlan.frameCount)
+
+                for evOffset in bracketPlan.exposureBiasOffsetsEV {
+                    if bracketPlan.mode == .autoHDR {
+                        _ = try? await sessionActor.setExposureBias(previousEV + evOffset)
+                    }
+                    let frame = try await sessionActor.capturePhoto(flashMode: .off)
+                    burstFrames.append(frame.data)
+                }
+
+                if bracketPlan.mode == .autoHDR {
+                    capabilities = try? await sessionActor.setExposureBias(previousEV)
+                }
+
+                let fusionOutput: MultiFrameFusionOutput?
+                if bracketPlan.mode == .autoHDR {
+                    fusionOutput = await hdrNightFusionActor.fuseHDR(
+                        framesData: burstFrames,
+                        maxShiftPixels: bracketPlan.maxAllowedShiftPixels
+                    )
+                } else {
+                    fusionOutput = await hdrNightFusionActor.fuseNightBurst(
+                        framesData: burstFrames,
+                        maxShiftPixels: bracketPlan.maxAllowedShiftPixels
+                    )
+                }
+
+                if let result = fusionOutput {
+                    let fusedPayload = CapturedPhotoPayload(
+                        data: result.jpegData,
+                        fileExtension: "jpg",
+                        isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
+                        capturedAt: Date(),
+                        verifiedFormat: .jpeg,
+                        isRawPhoto: false
+                    )
+                    lastVerifiedCaptureFormat = .jpeg
+                    lastFusionSummary = String(
+                        format: "%@ %d/%d frames • %.0f ms",
+                        result.mode.displayLabel,
+                        result.alignedFrameCount,
+                        result.inputFrameCount,
+                        result.measuredProcessingMilliseconds
+                    )
+                    if let preview = UIImage(data: result.jpegData) {
+                        latestThumbnail = preview
+                    }
+                    _ = try await libraryService.saveCapturedPhoto(fusedPayload)
+                    await refreshLatestThumbnail()
+                } else if let fallbackData = burstFrames.first {
+                    let fallbackPayload = CapturedPhotoPayload(
+                        data: fallbackData,
+                        fileExtension: "jpg",
+                        isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
+                        capturedAt: Date(),
+                        verifiedFormat: .jpeg,
+                        isRawPhoto: false
+                    )
+                    _ = try await libraryService.saveCapturedPhoto(fallbackPayload)
+                    await refreshLatestThumbnail()
+                }
             }
-            await refreshLatestThumbnail()
         } catch {
             errorBanner = error.localizedDescription
         }

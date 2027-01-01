@@ -63,7 +63,7 @@ public enum ExposureController {
     /// Maps an ISO value into a perceptual logarithmic slider position in `0.0...1.0`.
     public static func sliderProgress(forISO iso: Float, minISO: Float, maxISO: Float) -> Double {
         let low = Double(Swift.max(1.0, minISO))
-        let high = Double(Swift.max(low, maxISO))
+        let high = Swift.max(low, Double(maxISO))
         guard high > low else { return 0.0 }
         let clamped = Double(clampedISO(iso, minISO: minISO, maxISO: maxISO))
         return Swift.min(Swift.max(log(clamped / low) / log(high / low), 0.0), 1.0)
@@ -72,7 +72,7 @@ public enum ExposureController {
     /// Maps a `0.0...1.0` logarithmic slider position back to an ISO value.
     public static func iso(forSliderProgress progress: Double, minISO: Float, maxISO: Float) -> Float {
         let low = Double(Swift.max(1.0, minISO))
-        let high = Double(Swift.max(low, maxISO))
+        let high = Swift.max(low, Double(maxISO))
         let p = Swift.min(Swift.max(progress.isFinite ? progress : 0.0, 0.0), 1.0)
         guard high > low else { return Float(low) }
         return Float(low * pow(high / low, p))

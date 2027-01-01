@@ -408,6 +408,24 @@ public struct RootShellView: View {
             .disabled(formatCaps.supportedFormats.count <= 1 || cameraViewModel.isCapturing)
             .accessibilityLabel("Photo Format \(formatCaps.activeFormat.displayLabel)")
 
+            // Multi-frame computational mode selector (Std / HDR / Night — disabled in RAW/ProRAW)
+            Button {
+                cameraViewModel.cycleComputationalMode()
+            } label: {
+                Text(cameraViewModel.computationalMode.displayLabel)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(
+                        !cameraViewModel.isComputationalModeAvailable
+                        ? .white.opacity(0.45)
+                        : (cameraViewModel.computationalMode == .standard ? .white : .yellow)
+                    )
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .disabled(!cameraViewModel.isComputationalModeAvailable || cameraViewModel.isCapturing)
+            .accessibilityLabel("Computational Mode \(cameraViewModel.computationalMode.displayLabel)")
+
             // Non-destructive look preset selector (Natural / Crisp / Portrait / Filmic)
             Button {
                 cameraViewModel.cycleLookPreset()

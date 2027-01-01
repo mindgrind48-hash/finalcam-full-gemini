@@ -27,7 +27,10 @@ Sources/FinalCam/Resources/Info.plist
 Sources/FinalCam/Views/RootShellView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
+Sources/ImageProcessing/ExposureFusionEngine.swift
+Sources/ImageProcessing/HDRNightModels.swift
 Sources/ImageProcessing/ImageEditRecipe.swift
+Sources/ImageProcessing/MultiFrameAlignmentEngine.swift
 Sources/ImageProcessing/ProcessingPreset.swift
 Sources/SharedCore/AppLogger.swift
 Sources/SharedCore/CameraError.swift
@@ -41,6 +44,7 @@ Tests/FinalCamTests/CameraFocusTests.swift
 Tests/FinalCamTests/CameraFrontCapabilitiesTests.swift
 Tests/FinalCamTests/CameraVideoTests.swift
 Tests/FinalCamTests/CameraZoomTests.swift
+Tests/FinalCamTests/HDRNightTests.swift
 Tests/FinalCamTests/ImageProcessingTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
@@ -53,8 +57,3 @@ docs/POWERSHELL_GITHUB_GUIDE.md
 docs/PRODUCT_SPEC.md
 docs/TESTING_PLAN.md
 project.yml
-user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Build55_Complete_Source_Part1_of3.txt
-user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Build55_Complete_Source_Part2_of3.txt
-user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Build55_Complete_Source_Part3_of3.txt
-user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Latest_Build_Error_Log_2027-01-01.txt
-user_uploaded_files/ttl=63d/user_uploaded/Style3Gallery_CleanMIT-v6_Complete_Source.txt
