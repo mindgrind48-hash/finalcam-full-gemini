@@ -1,7 +1,7 @@
 # FinalCam — Project Progress
 
 **Last Updated:** 2027-01-02  
-**Release Version:** `1.0.0` (Build `26`)  
+**Release Version:** `1.0.0` (Build `28`)  
 **Active Repository:** `https://github.com/mindgrind48-hash/finalcam-full-gemini`  
 **Bundle Identifier:** `com.mindgrind.freshcam`  
 **CI Runner & Toolchain:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (`Xcode 27.3`, `iPhoneOS27.3.sdk`, `xcode-27.3-metal.tar.zst`) + `XcodeGen 2.48.0`
@@ -41,6 +41,26 @@
 
 ---
 
+- **Master Roadmap Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade (COMPLETED):**
+  - **Batch 14.1 (Clean-Room 3-Axis Photographic Style Engine & 2D Control Pad — Build `27`, COMPLETED):**
+    1. **Clean-Room 3-Axis Style Models (`Sources/ImageProcessing/Styles/PhotographicStyleModels.swift`):** Added 9 clean-room MIT-licensed presets (Standard, Amber, Cool, Rich, Luminous, Soft Film, Vibrant, Silver B&W, Noir B&W) with Tone (`-1...1`), Color (`-1...1`), Palette Intensity (`0...1`), and Skin Undertone Protection.
+    2. **Metal Compute Kernel (`Sources/ImageProcessing/Metal/Shaders/PhotographicStyleKernels.metal` & `MetalShaderRegistry.swift`):** Implemented `finalcam_apply_photographic_style` with 3-zone tonal grading, monochrome channel mixing, and opponent-space skin-undertone hue protection.
+    3. **GPU/CPU Render Engine (`Sources/ImageProcessing/Styles/PhotographicStyleEngine.swift`):** Added `PhotographicStyleEngine` actor with Metal GPU execution and mathematically matched CPU reference fallback.
+    4. **Recipe Integration & 2D Control Pad UI (`ImageEditRecipe.swift`, `Sources/FinalCam/Gallery/PhotographicStylePadView.swift`):** Extended `ImageEditRecipe` with backwards-compatible `photographicStyle` and built an interactive 2D Tone × Color drag pad with preset carousel and intensity slider.
+    5. **Unit Tests (`Tests/FinalCamTests/PhotographicStyleTests.swift`):** Verified legacy Codable backwards compatibility, zero-intensity passthrough, Tone monotonicity, Monochrome channel neutrality, and Skin Undertone hue protection.
+
+---
+
+- **Master Roadmap Phase 15 — Pro Viewfinder & Hardware Camera Controls (COMPLETED):**
+  - **Batch 15.1 (Live Histogram, Focus Peaking, Horizon Level & Pro Thermal/Queue Guard — Build `28`, COMPLETED):**
+    1. **Viewfinder Telemetry Analyzer (`Sources/CameraEngine/ViewfinderTelemetryAnalyzer.swift`):** Added deterministic 64-bin luminance histogram, shadow/highlight zebra clipping stats, and Sobel edge-magnitude focus-peaking map computation.
+    2. **Horizon Level Model (`Sources/CameraEngine/HorizonLevelState.swift`):** Added pure-math gravity-vector roll/pitch leveling state with cardinal folding, `±1°` snap tolerance, and flat-overhead detection.
+    3. **Bounded Queue & Thermal Guard (`Sources/CameraEngine/ProCaptureGuardController.swift`):** Added hardware-safe capture queue depth enforcement and thermal-aware histogram/focus-peaking throttling under `.serious` and `.critical` thermal states.
+    4. **Pro Viewfinder HUD Overlays (`Sources/FinalCam/Views/ProViewfinderHUDView.swift`):** Added `LiveHistogramOverlayView`, `HorizonLevelOverlayView`, and `ProOverlayToolbarView` (`HIST`, `LVL`, `ZEBRA`, `PEAK`).
+    5. **Unit Tests (`Tests/FinalCamTests/ProViewfinderTests.swift`):** Verified histogram normalization & clipping fractions, focus-peaking edge response, horizon gravity math, and thermal/queue guardrails.
+
+---
+
 ## Current Build & Test Status
 
 - **CI Run #14 (Xcode 27.3, Release iOS App):** **PASSED (`** BUILD SUCCEEDED **`)** for all 5 production targets.
@@ -57,4 +77,4 @@
 
 ## Known Errors / Blockers
 
-- Awaiting GitHub Actions CI run confirmation on `main` for Build `26`.
+- Awaiting GitHub Actions CI run confirmation on `main` for Build `28`.

@@ -125,6 +125,8 @@ All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model
 - **Phase 13 — On-Demand AI Model Downloads & Core ML [COMPLETED]**
   - **Batch 13.1 (On-Demand Model Package Download, Integrity & Storage Engine) [COMPLETED — Build 25, awaiting CI]:** `ModelPackageManifest.swift`, `OnDemandModelDownloader.swift`, `ModelStorageInventory.swift`, `CoreMLModelLoader.swift`, `OnDemandModelDownloadTests.swift`.
   - **Batch 13.2 (Core ML Inference Adapters, A/B Telemetry & Model Lab UI) [COMPLETED — Build 26, awaiting CI]:** `CoreMLImageAdapter.swift`, `ModelComparisonRunner.swift`, `ModelLabViewModel.swift`, updated `ModelLabView.swift`, `CoreMLInferenceAndComparisonTests.swift`.
-- **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [PENDING]**
-- **Phase 15 — Pro Viewfinder & Hardware Camera Controls [PENDING]**
+- **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [COMPLETED]**
+  - **Batch 14.1 (Clean-Room 3-Axis Photographic Style Engine, Metal Kernel & 2D Control Pad) [COMPLETED — Build 27, awaiting CI]:** `PhotographicStyleModels.swift`, `PhotographicStyleKernels.metal`, `PhotographicStyleEngine.swift`, `PhotographicStylePadView.swift`, updated `MetalShaderRegistry.swift` & `ImageEditRecipe.swift`, `PhotographicStyleTests.swift`.
+- **Phase 15 — Pro Viewfinder & Hardware Camera Controls [COMPLETED]**
+  - **Batch 15.1 (Live Histogram, Focus Peaking, Horizon Level & Pro Thermal/Queue Guard) [COMPLETED — Build 28, awaiting CI]:** `ViewfinderTelemetryAnalyzer.swift`, `HorizonLevelState.swift`, `ProCaptureGuardController.swift`, `ProViewfinderHUDView.swift`, `ProViewfinderTests.swift`.
 - **Phase 16 — Advanced Editor, Settings & Diagnostics [PENDING]**

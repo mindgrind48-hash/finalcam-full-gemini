@@ -1,5 +1,5 @@
-FinalCam Release 1.0.0 (Build 26) - File Manifest
-Total tracked files: 134
+FinalCam Release 1.0.0 (Build 28) - File Manifest
+Total tracked files: 144
 
 .github/workflows/ios-ci.yml
 .gitignore
@@ -16,10 +16,13 @@ Sources/CameraEngine/DepthCaptureExtractor.swift
 Sources/CameraEngine/ExposureController.swift
 Sources/CameraEngine/FocusController.swift
 Sources/CameraEngine/FrontCameraCapabilities.swift
+Sources/CameraEngine/HorizonLevelState.swift
 Sources/CameraEngine/PhotoCaptureDelegate.swift
 Sources/CameraEngine/PhotoFormatOption.swift
+Sources/CameraEngine/ProCaptureGuardController.swift
 Sources/CameraEngine/VideoConfiguration.swift
 Sources/CameraEngine/VideoRecordingDelegate.swift
+Sources/CameraEngine/ViewfinderTelemetryAnalyzer.swift
 Sources/CameraEngine/ZoomController.swift
 Sources/FinalCam/App/FinalCamApp.swift
 Sources/FinalCam/Camera/CameraPreviewView.swift
@@ -28,12 +31,14 @@ Sources/FinalCam/Gallery/BasicGalleryView.swift
 Sources/FinalCam/Gallery/BokehProfileSelectorView.swift
 Sources/FinalCam/Gallery/PhotoEditorView.swift
 Sources/FinalCam/Gallery/PhotoLibraryService.swift
+Sources/FinalCam/Gallery/PhotographicStylePadView.swift
 Sources/FinalCam/Gallery/SkinSmoothingControlsView.swift
 Sources/FinalCam/Permissions/PermissionGateView.swift
 Sources/FinalCam/Permissions/PermissionManager.swift
 Sources/FinalCam/Resources/Info.plist
 Sources/FinalCam/Views/ModelLabView.swift
 Sources/FinalCam/Views/ModelLabViewModel.swift
+Sources/FinalCam/Views/ProViewfinderHUDView.swift
 Sources/FinalCam/Views/RootShellView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
@@ -64,6 +69,7 @@ Sources/ImageProcessing/Metal/Shaders/DepthRefinementKernels.metal
 Sources/ImageProcessing/Metal/Shaders/FoundationKernels.metal
 Sources/ImageProcessing/Metal/Shaders/MFSRKernels.metal
 Sources/ImageProcessing/Metal/Shaders/OpticalBokehKernels.metal
+Sources/ImageProcessing/Metal/Shaders/PhotographicStyleKernels.metal
 Sources/ImageProcessing/Metal/Shaders/SkinTexture.metal
 Sources/ImageProcessing/Metal/Shaders/ToneMappingKernels.metal
 Sources/ImageProcessing/MultiFrameAlignmentEngine.swift
@@ -79,6 +85,8 @@ Sources/ImageProcessing/Skin/SkinProcessingPipeline.swift
 Sources/ImageProcessing/Skin/SkinProtectionMaskGenerator.swift
 Sources/ImageProcessing/Skin/SkinRednessReducer.swift
 Sources/ImageProcessing/Skin/ThreeBandSkinFilterEngine.swift
+Sources/ImageProcessing/Styles/PhotographicStyleEngine.swift
+Sources/ImageProcessing/Styles/PhotographicStyleModels.swift
 Sources/ImageProcessing/ToneMapping/ToneMappingEngine.swift
 Sources/ImageProcessing/ToneMapping/ToneMappingModels.swift
 Sources/ImageProcessing/Vault/CaptureFirstVaultStore.swift
@@ -122,7 +130,9 @@ Tests/FinalCamTests/OnDemandModelDownloadTests.swift
 Tests/FinalCamTests/OpticalBokehTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
+Tests/FinalCamTests/PhotographicStyleTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift
+Tests/FinalCamTests/ProViewfinderTests.swift
 Tests/FinalCamTests/SharedCoreTests.swift
 Tests/FinalCamTests/SkinGuidedFilterTests.swift
 Tests/FinalCamTests/SkinIntegrationRegressionTests.swift

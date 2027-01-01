@@ -22,6 +22,7 @@ public enum MetalKernelName: String, CaseIterable, Sendable {
     case guidedFilterStats = "finalcam_guided_filter_stats"
     case guidedFilterApply = "finalcam_guided_filter_apply"
     case skinThreeBandReconstruct = "finalcam_skin_three_band_reconstruct"
+    case photographicStyleGrade = "finalcam_apply_photographic_style"
 }
 
 /// Manages Metal shader library loading, runtime source compilation, and compute pipeline caching.
