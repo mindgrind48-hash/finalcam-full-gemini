@@ -15,7 +15,7 @@ final class NonDestructiveEditorTests: XCTestCase {
         XCTAssertFalse(stack.canRedo)
         XCTAssertEqual(stack.currentRecipe, step1)
 
-        let step2 = ProcessingPreset.filmic.recipe
+        let step2 = ProcessingPreset.filmicNeutral.recipe
         stack.push(step2)
         XCTAssertEqual(stack.undoStack.count, 2)
         XCTAssertEqual(stack.currentRecipe, step2)

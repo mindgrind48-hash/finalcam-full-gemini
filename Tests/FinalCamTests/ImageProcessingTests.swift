@@ -69,17 +69,7 @@ final class ImageProcessingTests: XCTestCase {
         let synthetic = CIImage(color: CIColor(red: 0.45, green: 0.55, blue: 0.65, alpha: 1.0))
             .cropped(to: extent)
 
-        // Identity pass-through preserves extent
-        let identityOut = await processor.apply(recipe: .identity, to: synthetic)
-        XCTAssertEqual(identityOut.extent.width, extent.width, accuracy: 0.5)
-        XCTAssertEqual(identityOut.extent.height, extent.height, accuracy: 0.5)
-
-        // Full preset graph preserves extent without crashing
-        let styledOut = await processor.apply(recipe: ProcessingPreset.softPortrait.recipe, to: synthetic)
-        XCTAssertEqual(styledOut.extent.width, extent.width, accuracy: 0.5)
-        XCTAssertEqual(styledOut.extent.height, extent.height, accuracy: 0.5)
-
-        // Encode a valid synthetic JPEG in memory and verify renderCGImage + renderJPEGData
+        // Encode a valid synthetic JPEG in memory so only Sendable Data crosses actor boundaries in Swift 6
         let ciContext = CIContext()
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let sourceJPEG = ciContext.jpegRepresentation(of: synthetic, colorSpace: colorSpace) else {
@@ -87,6 +77,25 @@ final class ImageProcessingTests: XCTestCase {
             return
         }
 
+        // Identity pass-through preserves dimensions
+        let identityCG = await processor.renderCGImage(
+            from: sourceJPEG,
+            recipe: .identity
+        )
+        XCTAssertNotNil(identityCG)
+        XCTAssertEqual(identityCG?.width, 64)
+        XCTAssertEqual(identityCG?.height, 48)
+
+        // Full preset graph preserves dimensions without crashing
+        let styledCG = await processor.renderCGImage(
+            from: sourceJPEG,
+            recipe: ProcessingPreset.softPortrait.recipe
+        )
+        XCTAssertNotNil(styledCG)
+        XCTAssertEqual(styledCG?.width, 64)
+        XCTAssertEqual(styledCG?.height, 48)
+
+        // Downscaled preview respects maxDimension
         let renderedCG = await processor.renderCGImage(
             from: sourceJPEG,
             recipe: ProcessingPreset.filmicNeutral.recipe,

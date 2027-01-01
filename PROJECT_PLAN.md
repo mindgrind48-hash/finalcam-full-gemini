@@ -2,9 +2,9 @@
 
 **App Name:** FinalCam  
 **Bundle Identifier:** `com.mindgrind.freshcam`  
-**Repository:** `https://github.com/mindgrind48-hash/finalcam`  
+**Repository:** `https://github.com/mindgrind48-hash/finalcam-full-gemini`  
 **Target Device:** iPhone 17 Pro Max (iOS 26+, A19 Pro)  
-**Development Host:** Windows 11 Pro (no local Mac/Xcode; remote CI via GitHub Actions `macos-26` / `macos-15` Xcode runners)  
+**Development Host:** Windows 11 Pro (no local Mac/Xcode; remote CI via GitHub Actions `ubuntu-24.04-arm` + `Xcode 27.3`)  
 **Original Source License:** MIT License  
 
 ---
@@ -26,7 +26,7 @@
    - Every third-party component and Core ML model weight must have a verified permissive, commercial-safe, redistributable license (MIT, Apache-2.0, BSD).
    - **Strictly forbidden:** `MITNC-1.0`, "No Claude" / AI-assistant-restrictive components (e.g., legacy `Vendor/StylePortCore`), `CC-BY-NC-4.0` (e.g., Depth Anything V2 Base/Large/Giant), `Apple AMLR` research-only weights (e.g., Depth Pro / Depth Pro 2), and unclear-license weights.
 7. **Reproducible Windows + GitHub Actions Delivery:**
-   - Reproducible macOS/Xcode GitHub Actions workflow (`xcodegen` + `xcodebuild`).
+   - Reproducible Xcode GitHub Actions workflow (`xcodegen` + `xcodebuild`).
    - Complete ZIP package with manifest, SHA-256 checksums, third-party notices, build/test report, and beginner-friendly Windows PowerShell push instructions at the end of every major phase.
 
 ---
@@ -39,7 +39,7 @@
   2. Audit public Apple frameworks (AVFoundation, Metal, Accelerate, Core Image, Vision, Core ML, PhotoKit) and mutual-exclusion rules.
   3. Document supported photo & video capture formats, metadata fidelity, and honesty constraints.
   4. Document computational photography algorithms (HDR+ burst alignment/fusion, Night mode NR, Portrait depth/matting/bokeh, natural skin/texture protection) and Jetsam/thermal constraints.
-  5. Complete Core ML model & licensing audit (approved permissive models vs. rejected non-commercial/restricted models) and GitHub Actions macOS/Xcode CI build strategy.
+  5. Complete Core ML model & licensing audit (approved permissive models vs. rejected non-commercial/restricted models) and GitHub Actions Xcode CI build strategy.
 - **Acceptance Criteria:** `docs/PHASE1_RESEARCH.md`, `docs/MODEL_LICENSING_AUDIT.md`, `THIRD_PARTY_NOTICES.md`, `PROJECT_PLAN.md`, and `PROJECT_PROGRESS.md` created and verified; zero Swift app code written; zero forbidden licenses included.
 
 ### Phase 2 — Architecture & Specification (No App Coding Yet)
@@ -48,13 +48,13 @@
   2. Modular Swift package / target architecture (`FinalCamApp`, `CameraEngine`, `ImagePipeline`, `ModelLab`, `GalleryEditor`, `SharedCore`).
   3. Core data models & non-destructive edit recipe schema (Codable, versioned, original-preserving).
   4. Concurrency, session lifecycle, bounded-queue, and Jetsam/thermal budget architecture.
-  5. Testing plan (unit tests, synthetic Metal/Core Image tests, CI macOS/Xcode test matrix, on-device iPhone 17 Pro Max verification checklist).
+  5. Testing plan (unit tests, synthetic Metal/Core Image tests, CI Xcode test matrix, on-device iPhone 17 Pro Max verification checklist).
 - **Acceptance Criteria:** Complete architecture specs in `docs/PRODUCT_SPEC.md`, `docs/ARCHITECTURE.md`, `docs/DATA_MODELS.md`, and `docs/TESTING_PLAN.md` (**COMPLETED in Batch 2.1**); ready to scaffold Phase 3 cleanly.
 
 ### Phase 3 — Basic Camera & CI Foundation
-- **Batch 3.1 (Project Scaffold & CI) [COMPLETED]:** `project.yml` (XcodeGen), MIT `LICENSE`, Swift 6 app entry, GitHub Actions `ubuntu-24.04` hygiene + `macos-15`/`macos-26` Xcode build & test workflow, camera/photo permissions & Info.plist usage descriptions, and `SharedCore`/`PermissionManager` unit tests.
+- **Batch 3.1 (Project Scaffold & CI) [COMPLETED]:** `project.yml` (XcodeGen), MIT `LICENSE`, Swift 6 app entry, GitHub Actions `ubuntu-24.04` hygiene + Xcode build & test workflow, camera/photo permissions & Info.plist usage descriptions, and `SharedCore`/`PermissionManager` unit tests.
 - **Batch 3.2 (Core Camera Session & Basic Gallery) [COMPLETED]:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (Xcode 27.3) CI workflow, `CameraEngine` (`CameraSessionActor` + `PhotoCaptureDelegate` + `RotationCoordinator`), `CameraPreviewView`, front/rear camera switch, HEIF/JPEG shutter capture, `PhotoLibraryService` + `BasicGalleryView`, and `CameraEngineTests`.
-- **Acceptance Criteria:** Clean compile + unit tests passing on GitHub Actions macOS/Xcode runner; live preview, front/rear switch, shutter capture, and basic gallery functional without main-thread blocking.
+- **Acceptance Criteria:** Clean compile + unit tests passing on GitHub Actions Xcode runner; live preview, front/rear switch, shutter capture, and basic gallery functional without main-thread blocking.
 
 ### Phase 4 — Camera Controls (Small Sequential Batches)
 - **Batch 4.1 [COMPLETED]:** Dynamic camera discovery (`AVCaptureDevice.DiscoverySession`) and physical/virtual lens switching (`CameraCapabilities`, `CameraDiscoveryService`, `CameraSessionActor.selectLens`, lens picker with fixed aperture readout, runtime zoom preset pills, and `CameraDiscoveryTests`).
@@ -96,6 +96,7 @@
 - **Batch 10.2 (Optional Future Enhancement):** Portrait aperture re-editing and Model Lab re-processing directly from the gallery editor.
 - **Acceptance Criteria:** Original photo bytes remain unmodified; edits serialize/deserialize losslessly; undo/redo and before/after work reliably.
 
-### Phase 11 — Final Quality Assurance & Release Packaging [COMPLETED — Batch 11.1 (v1.0.0)]
-- **Batch 11.1 [COMPLETED]:** Completed final Swift 6 strict-concurrency & explicit-module import audit across all 56 Swift files (fixed deprecated `onLongPressGesture(pressing:)` in `PhotoEditorView.swift`, added direct `import CoreGraphics` in all remaining SwiftUI views), updated `THIRD_PARTY_NOTICES.md` and `docs/TESTING_PLAN.md` for v1.0.0, bumped `project.yml` to `1.0.0` (build `10`), verified exact CI hygiene/delimiter/placeholder checks, and packaged `FinalCam_Phase11_Release_v1_0_0.zip`.
-- **Acceptance Criteria:** Green GitHub Actions build & test report, zero unresolved P0/P1 defects, complete audited release package.
+### Phase 11 — Final Quality Assurance & Release Packaging [COMPLETED — Batch 11.1 + Build 11 Test-Only Fix (v1.0.0)]
+- **Batch 11.1 [COMPLETED]:** Completed final Swift 6 strict-concurrency & explicit-module import audit across all 56 Swift files (fixed deprecated `onLongPressGesture(pressing:)` in `PhotoEditorView.swift`, added direct `import CoreGraphics` in all remaining SwiftUI views), updated `THIRD_PARTY_NOTICES.md` and `docs/TESTING_PLAN.md` for v1.0.0, bumped `project.yml` to `1.0.0` (build `10`). CI Run #14 verified Release iOS App `** BUILD SUCCEEDED **` across all 5 production targets.
+- **Build 11 Test-Only Fix [COMPLETED]:** Fixed CI Run #14 simulator `build-for-testing` error in `CameraVideoTests.swift:17` plus 2 pre-emptively caught test-only issues (`NonDestructiveEditorTests.swift:18` enum case `.filmicNeutral`, `ImageProcessingTests.swift` Swift 6 actor `Sendable` boundary), bumped `CURRENT_PROJECT_VERSION` to `"11"`, regenerated `MANIFEST.txt` & `SHA256SUMS.txt`, and packaged `FinalCam_Phase11_Release_v1_0_0_Build11.zip`.
+- **Acceptance Criteria:** Green GitHub Actions Release + Simulator `build-for-testing` report (pending CI Run #15), zero unresolved P0/P1 defects, complete audited release package.

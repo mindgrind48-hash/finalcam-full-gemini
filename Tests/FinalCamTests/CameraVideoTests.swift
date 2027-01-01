@@ -12,9 +12,13 @@ final class CameraVideoTests: XCTestCase {
 
     func testNextOptionWrapsCleanly() {
         let supported: [VideoFrameRate] = [.fps24, .fps30, .fps60]
+        let noSupportedRates: [VideoFrameRate] = []
         XCTAssertEqual(VideoConfigurationValidator.nextOption(after: .fps24, in: supported), .fps30)
         XCTAssertEqual(VideoConfigurationValidator.nextOption(after: .fps60, in: supported), .fps24)
-        XCTAssertEqual(VideoConfigurationValidator.nextOption(after: .fps30, in: []), .fps30)
+        XCTAssertEqual(
+            VideoConfigurationValidator.nextOption(after: VideoFrameRate.fps30, in: noSupportedRates),
+            VideoFrameRate.fps30
+        )
     }
 
     func testResolutionPresetDimensions() {

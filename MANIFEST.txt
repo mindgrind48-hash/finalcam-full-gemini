@@ -1,4 +1,3 @@
-# FinalCam v1.0.0 (Phase 11 Release) File Manifest
 .github/workflows/ios-ci.yml
 .gitignore
 LICENSE
