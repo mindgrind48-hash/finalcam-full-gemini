@@ -39,6 +39,7 @@ Sources/FinalCam/Gallery/PhotoEditorView.swift
 Sources/FinalCam/Gallery/PhotoLibraryService.swift
 Sources/FinalCam/Gallery/PhotographicStylePadView.swift
 Sources/FinalCam/Gallery/SkinSmoothingControlsView.swift
+Sources/FinalCam/Gallery/SplitCompareZoomCanvas.swift
 Sources/FinalCam/Permissions/PermissionGateView.swift
 Sources/FinalCam/Permissions/PermissionManager.swift
 Sources/FinalCam/Resources/Info.plist
@@ -47,6 +48,7 @@ Sources/FinalCam/Views/ModelLabViewModel.swift
 Sources/FinalCam/Views/ProViewfinderHUDView.swift
 Sources/FinalCam/Views/RootShellView.swift
 Sources/FinalCam/Views/SettingsAndDiagnosticsView.swift
+Sources/FinalCam/Views/UpperControlDeckView.swift
 Sources/FinalCam/Views/ViewfinderFXOverlayView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
@@ -56,12 +58,19 @@ Sources/ImageProcessing/Depth/JointBilateralDepthRefiner.swift
 Sources/ImageProcessing/Depth/OpticalBokehEngine.swift
 Sources/ImageProcessing/Depth/OpticalBokehProfile.swift
 Sources/ImageProcessing/EditHistoryStore.swift
+Sources/ImageProcessing/EditorWorkflowServices.swift
 Sources/ImageProcessing/ExposureFusionEngine.swift
+Sources/ImageProcessing/FilmLookEngine.swift
+Sources/ImageProcessing/GeometryTransformEngine.swift
 Sources/ImageProcessing/HDR/AISceneRouter.swift
 Sources/ImageProcessing/HDR/AdvancedHDRAlignment.swift
 Sources/ImageProcessing/HDR/AdvancedHDRModels.swift
+Sources/ImageProcessing/HDR/HDREngineLabCatalog.swift
 Sources/ImageProcessing/HDR/ISO21496GainMapExporter.swift
+Sources/ImageProcessing/HDR/SemanticSceneMaskBuilder.swift
+Sources/ImageProcessing/HDR/TrueRadianceHDREngine.swift
 Sources/ImageProcessing/HDR/TwoStageHDRFusionEngine.swift
+Sources/ImageProcessing/HDR/WienerFFTAndMertensEngine.swift
 Sources/ImageProcessing/HDRNightModels.swift
 Sources/ImageProcessing/HandheldLongExposureEngine.swift
 Sources/ImageProcessing/ImageEditRecipe.swift
@@ -88,6 +97,7 @@ Sources/ImageProcessing/ProcessingPreset.swift
 Sources/ImageProcessing/RAW/BayerDNGReader.swift
 Sources/ImageProcessing/RAW/BayerDemosaicEngine.swift
 Sources/ImageProcessing/RAW/BayerRAWModels.swift
+Sources/ImageProcessing/RAW/BradfordDNGColorMatrix.swift
 Sources/ImageProcessing/Skin/FacialLandmarkDetector.swift
 Sources/ImageProcessing/Skin/SkinGuidedFilterModels.swift
 Sources/ImageProcessing/Skin/SkinProcessingPipeline.swift
@@ -142,6 +152,8 @@ Tests/FinalCamTests/OpticalBokehTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/Phase17HardwareAndTelemetryTests.swift
 Tests/FinalCamTests/Phase18CaptureModesTests.swift
+Tests/FinalCamTests/Phase19HDRLabTests.swift
+Tests/FinalCamTests/Phase20EditorAndFilmLookTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PhotographicStyleTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift

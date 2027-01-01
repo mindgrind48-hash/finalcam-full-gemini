@@ -122,9 +122,20 @@ public actor ImageProcessingActor {
             if let out = sharp.outputImage { image = out }
         }
 
-        // 8. Subtle Organic Film Grain
+        // 8. Film Look 3D LUT & Warm Highlight Halation (Phase 20)
+        if let filmLook = recipe.filmLook, filmLook.isEffectivelyActive {
+            image = FilmLookEngine.apply(to: image, parameters: filmLook)
+        }
+
+        // 9. Subtle Organic Film Grain
         if recipe.filmGrain >= 0.001 {
             image = applyOrganicFilmGrain(to: image, extent: extent, amount: recipe.filmGrain)
+        }
+
+        // 10. Geometry: Straighten, Perspective Correction & Crop (Phase 20)
+        if let geometry = recipe.geometry, !geometry.isIdentity {
+            image = GeometryTransformEngine.apply(to: image, parameters: geometry)
+            return image
         }
 
         return image.cropped(to: extent)
@@ -136,7 +147,8 @@ public actor ImageProcessingActor {
         recipe: ImageEditRecipe,
         maxDimension: CGFloat? = nil
     ) -> CGImage? {
-        guard var ciImage = CIImage(data: imageData, options: [.applyOrientationProperty: true]) else {
+        let decoded = LinearRAWDecoder.decode(data: imageData, useLinearRAW: recipe.useLinearRAWSource)
+        guard var ciImage = decoded.image else {
             return nil
         }
 
@@ -158,7 +170,8 @@ public actor ImageProcessingActor {
         recipe: ImageEditRecipe,
         compressionQuality: Double = 0.92
     ) -> Data? {
-        guard let ciImage = CIImage(data: imageData, options: [.applyOrientationProperty: true]) else {
+        let decoded = LinearRAWDecoder.decode(data: imageData, useLinearRAW: recipe.useLinearRAWSource)
+        guard let ciImage = decoded.image else {
             return nil
         }
         let processed = apply(recipe: recipe, to: ciImage)

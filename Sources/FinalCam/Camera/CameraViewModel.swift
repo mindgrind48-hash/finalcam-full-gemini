@@ -76,6 +76,9 @@ public final class CameraViewModel {
     public private(set) var frontResolutionPreset: FrontResolutionPreset = .standard
     public private(set) var dynamicFramingAspect: DynamicFramingAspect = .portrait4x3
 
+    // Phase 19: 12-Engine HDR Lab & Dual-Zone AI HDR Plan
+    public var selectedHDREngine: HDREngineProfile = .auraHDR5f
+
     private var pinchStartDeviceZoom: Double?
     private var reticleHideTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
@@ -783,6 +786,24 @@ public final class CameraViewModel {
     }
 
     // MARK: - Phase 18: Process Zero, Long Exposure, Manual EV Brackets, Portrait 8x & Smart Framing
+
+    public var dualZoneAIHDRPlan: DualZoneAIHDRPlan {
+        let hist = liveTelemetry.histogram
+        return DualZoneSceneAnalyzer.planAIHDR(
+            subjectMeanLuma: hist.meanLuminance,
+            globalMeanLuma: hist.meanLuminance,
+            highlightClipFraction: hist.highlightClippedFraction,
+            shadowCrushFraction: hist.shadowClippedFraction,
+            motionMagnitude: Float(motionTelemetry.gyroMagnitudeRadPerSec),
+            iso: Double(exposureCapabilities.currentISO),
+            isProRAWSupported: photoFormatCapabilities.supportedFormats.contains(.appleProRAW)
+        )
+    }
+
+    public func selectHDREngine(_ engine: HDREngineProfile) {
+        selectedHDREngine = engine
+        manualBracketEVOffsets = engine.defaultEVOffsets
+    }
 
     public var isNightInPortraitActive: Bool {
         PortraitZoomRouter.shouldUseNightInPortrait(

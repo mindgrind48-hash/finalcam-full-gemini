@@ -22,6 +22,7 @@ public struct RootShellView: View {
     @State private var isShowingModelLab: Bool = false
     @State private var isShowingSettings: Bool = false
     @State private var activeDrawer: CameraControlDrawer? = nil
+    @State private var upperDeckTab: UpperControlDeckTab? = nil
 
     public init(permissions: PermissionManager) {
         self.permissions = permissions
@@ -266,6 +267,14 @@ public struct RootShellView: View {
             }
 
             if cameraViewModel.captureMode == .photo {
+                UpperControlDeckView(
+                    selectedTab: $upperDeckTab,
+                    selectedHDREngine: $cameraViewModel.selectedHDREngine,
+                    dualZonePlan: cameraViewModel.dualZoneAIHDRPlan,
+                    onSelectEngine: { engine in
+                        cameraViewModel.selectHDREngine(engine)
+                    }
+                )
                 quickOptionsToolbar
             } else {
                 videoSettingsToolbar

@@ -18,6 +18,9 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
     public var depthRefocus: DepthRefocusEditParameters?
     public var skinProcessing: SkinSmoothingEditParameters?
     public var photographicStyle: PhotographicStyleParameters?
+    public var filmLook: FilmLookParameters?
+    public var geometry: GeometryEditParameters?
+    public var useLinearRAWSource: Bool
 
     public static let identity = ImageEditRecipe()
 
@@ -36,7 +39,10 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
         textureProtection: Double = 0.75,
         depthRefocus: DepthRefocusEditParameters? = nil,
         skinProcessing: SkinSmoothingEditParameters? = nil,
-        photographicStyle: PhotographicStyleParameters? = nil
+        photographicStyle: PhotographicStyleParameters? = nil,
+        filmLook: FilmLookParameters? = nil,
+        geometry: GeometryEditParameters? = nil,
+        useLinearRAWSource: Bool = false
     ) {
         self.exposureEV = Self.clamp(exposureEV, -2.0, 2.0, fallback: 0.0)
         self.highlights = Self.clamp(highlights, -1.0, 1.0, fallback: 0.0)
@@ -53,6 +59,9 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
         self.depthRefocus = depthRefocus
         self.skinProcessing = skinProcessing
         self.photographicStyle = photographicStyle
+        self.filmLook = filmLook
+        self.geometry = geometry
+        self.useLinearRAWSource = useLinearRAWSource
     }
 
     /// Returns `true` when all active adjustment parameters are at neutral identity values.
@@ -71,6 +80,9 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
         && (depthRefocus == nil || depthRefocus?.isEnabled == false)
         && (skinProcessing == nil || skinProcessing?.isEffectivelyActive == false)
         && (photographicStyle == nil || photographicStyle?.isEffectivelyActive == false)
+        && (filmLook == nil || filmLook?.isEffectivelyActive == false)
+        && (geometry == nil || geometry?.isIdentity == true)
+        && !useLinearRAWSource
     }
 
     /// Returns a copy with every field strictly clamped to its safe operating range.
@@ -90,7 +102,10 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
             textureProtection: textureProtection,
             depthRefocus: depthRefocus,
             skinProcessing: skinProcessing,
-            photographicStyle: photographicStyle
+            photographicStyle: photographicStyle,
+            filmLook: filmLook,
+            geometry: geometry,
+            useLinearRAWSource: useLinearRAWSource
         )
     }
 

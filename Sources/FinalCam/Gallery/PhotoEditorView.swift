@@ -22,6 +22,8 @@ public struct PhotoEditorView: View {
     @State private var history = EditHistoryStack()
     @State private var workingRecipe = ImageEditRecipe.identity
     @State private var isShowingOriginal: Bool = false
+    @State private var isSplitWipeEnabled: Bool = false
+    @State private var splitFraction: CGFloat = 0.5
     @State private var isLoading: Bool = true
     @State private var isSaving: Bool = false
     @State private var statusBanner: String?
@@ -67,6 +69,37 @@ public struct PhotoEditorView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
+                        isSplitWipeEnabled.toggle()
+                    } label: {
+                        Image(systemName: isSplitWipeEnabled ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                    }
+                    .accessibilityLabel("Toggle Split-Screen Compare")
+
+                    Menu {
+                        Button("Copy Edit Recipe") {
+                            EditRecipeClipboard.shared.copy(workingRecipe)
+                            statusBanner = "Copied edit recipe to clipboard."
+                        }
+                        Button("Paste Edit Recipe") {
+                            if let pasted = EditRecipeClipboard.shared.paste() {
+                                workingRecipe = pasted
+                                commitWorkingRecipe()
+                                statusBanner = "Pasted edit recipe."
+                            }
+                        }
+                        .disabled(!EditRecipeClipboard.shared.hasCopiedRecipe)
+                        Toggle("Linear RAW Source (CIRAWFilter)", isOn: Binding(
+                            get: { workingRecipe.useLinearRAWSource },
+                            set: { newVal in
+                                workingRecipe.useLinearRAWSource = newVal
+                                commitWorkingRecipe()
+                            }
+                        ))
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+
+                    Button {
                         performUndo()
                     } label: {
                         Image(systemName: "arrow.uturn.backward")
@@ -101,15 +134,14 @@ public struct PhotoEditorView: View {
         ZStack {
             if isLoading {
                 ProgressView("Loading Original...")
-            } else if let displayed = isShowingOriginal ? originalPreview : (editedPreview ?? originalPreview) {
-                Image(uiImage: displayed)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onLongPressGesture(minimumDuration: 0.05, maximumDistance: 40, perform: {}, onPressingChanged: { pressing in
-                        isShowingOriginal = pressing
-                    })
+            } else if let orig = originalPreview {
+                SplitCompareZoomCanvas(
+                    originalImage: orig,
+                    editedImage: editedPreview ?? orig,
+                    isSplitWipeEnabled: $isSplitWipeEnabled,
+                    splitFraction: $splitFraction,
+                    isShowingOriginalHold: $isShowingOriginal
+                )
             } else {
                 ContentUnavailableView(
                     "Unable to Load Photo",
@@ -191,6 +223,14 @@ public struct PhotoEditorView: View {
                     }
                     .padding(.horizontal, 14)
                 }
+
+                // Film Looks, Halation & Geometry (Phase 20)
+                DisclosureGroup("Film Looks, Halation & Geometry") {
+                    phase20FilmAndGeometrySection
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
 
                 // Pro Lab: Style, Skin & Optical Bokeh (Phases 11-14)
                 DisclosureGroup("Pro Lab • Style, Skin & Bokeh") {
@@ -367,5 +407,103 @@ public struct PhotoEditorView: View {
         } catch {
             statusBanner = error.localizedDescription
         }
+    }
+
+    private var phase20FilmAndGeometrySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(FilmLookPreset.builtInLooks) { look in
+                        let isSelected = (workingRecipe.filmLook?.preset ?? .none) == look
+                        Button {
+                            var current = workingRecipe.filmLook ?? FilmLookParameters()
+                            current.preset = look
+                            workingRecipe.filmLook = current
+                            commitWorkingRecipe()
+                        } label: {
+                            Text(look.displayName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isSelected ? .black : .white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Capsule().fill(isSelected ? Color.yellow : Color.white.opacity(0.14))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HStack {
+                Text("Halation")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 96, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { workingRecipe.filmLook?.halationStrength ?? 0.0 },
+                        set: { val in
+                            var current = workingRecipe.filmLook ?? FilmLookParameters()
+                            current.halationStrength = val
+                            workingRecipe.filmLook = current
+                            schedulePreviewRender()
+                        }
+                    ),
+                    in: 0.0...1.0,
+                    onEditingChanged: { editing in
+                        if !editing { commitWorkingRecipe() }
+                    }
+                )
+                .tint(.orange)
+            }
+
+            HStack {
+                Text(String(format: "Straighten %+.1f°", workingRecipe.geometry?.straightenDegrees ?? 0.0))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 96, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { workingRecipe.geometry?.straightenDegrees ?? 0.0 },
+                        set: { val in
+                            var g = workingRecipe.geometry ?? GeometryEditParameters()
+                            g.straightenDegrees = val
+                            workingRecipe.geometry = g
+                            schedulePreviewRender()
+                        }
+                    ),
+                    in: -15.0...15.0,
+                    onEditingChanged: { editing in
+                        if !editing { commitWorkingRecipe() }
+                    }
+                )
+                .tint(.yellow)
+            }
+
+            HStack {
+                Text("V-Perspective")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 96, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { workingRecipe.geometry?.verticalPerspective ?? 0.0 },
+                        set: { val in
+                            var g = workingRecipe.geometry ?? GeometryEditParameters()
+                            g.verticalPerspective = val
+                            workingRecipe.geometry = g
+                            schedulePreviewRender()
+                        }
+                    ),
+                    in: -1.0...1.0,
+                    onEditingChanged: { editing in
+                        if !editing { commitWorkingRecipe() }
+                    }
+                )
+                .tint(.cyan)
+            }
+        }
+        .padding(.top, 8)
     }
 }
