@@ -59,9 +59,9 @@
 ### Phase 4 — Camera Controls (Small Sequential Batches)
 - **Batch 4.1 [COMPLETED]:** Dynamic camera discovery (`AVCaptureDevice.DiscoverySession`) and physical/virtual lens switching (`CameraCapabilities`, `CameraDiscoveryService`, `CameraSessionActor.selectLens`, lens picker with fixed aperture readout, runtime zoom preset pills, and `CameraDiscoveryTests`).
 - **Batch 4.2 [COMPLETED]:** Smooth zoom, pinch-to-zoom (`MagnifyGesture`), hardware zoom ramping (`rampZoom` / `cancelZoomRamp`), logarithmic precision zoom slider (`ZoomController`), and `CameraZoomTests`.
-- **Batch 4.3:** Tap-to-focus, AF/AE lock, focus peaking/indicator, and manual lens position (`setFocusModeLocked(lensPosition:)`) where supported.
-- **Batch 4.4:** Exposure bias (EV), manual ISO & shutter speed (`setExposureModeCustom`), and manual white balance temperature/tint (`setWhiteBalanceModeLocked`) where supported, with live exposure meter.
-- **Batch 4.5:** Flash (auto/on/off/torch), self-timer (3s/10s), aspect ratio (4:3, 16:9, 1:1 + dynamic front aspect ratio where supported), orientation handling, and composition grids/level.
+- **Batch 4.3 [COMPLETED]:** Tap-to-focus, long-press AF/AE lock, animated focus reticle indicator, manual lens position (`setFocusModeLocked(lensPosition:)`) where supported (`FocusController`), and `CameraFocusTests`.
+- **Batch 4.4 [COMPLETED]:** Exposure bias (EV), manual ISO & shutter speed (`setExposureModeCustom`), manual white balance Kelvin/tint (`setWhiteBalanceModeLocked` with safe RGB gain clamping), live exposure telemetry pill (`ExposureController`), and `CameraExposureTests`.
+- **Batch 4.5 [COMPLETED]:** Flash (`Off`/`Auto`/`On` gated by runtime hardware support), cancellable countdown shutter timer (`Off`/`3s`/`10s`), aspect-ratio framing guides (`4:3`/`16:9`/`1:1`), composition grid overlays (Rule of Thirds / Golden Ratio), gravity-based capture orientation (`CaptureOptions`), and `CameraCaptureOptionsTests`.
 - **Batch 4.6:** Front-camera 18MP Center Stage capabilities (`AVCaptureSmartFramingMonitor`, `supportedDynamicAspectRatios` on iOS 26+, Retina Flash, portrait/depth availability check).
 - **Batch 4.7:** Video recording (`AVCaptureMovieFileOutput` / `AVAssetWriter`), dynamic resolution/FPS discovery (up to 4K 120fps on Main where supported), codecs (HEVC, H.264, ProRes where supported), stabilization, and audio input.
 - **Acceptance Criteria:** Every visible control is either dynamically supported and functional or explicitly disabled with a clear hardware explanation.

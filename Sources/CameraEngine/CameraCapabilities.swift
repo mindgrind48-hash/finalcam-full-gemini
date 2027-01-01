@@ -1,10 +1,111 @@
 import Foundation
 
+/// Normalized 2D coordinate in `0.0...1.0` camera sensor/device space.
+public struct NormalizedPoint: Sendable, Equatable, Codable, Hashable {
+    public let x: Double
+    public let y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = min(max(x, 0.0), 1.0)
+        self.y = min(max(y, 0.0), 1.0)
+    }
+
+    public var cgPoint: CGPoint {
+        CGPoint(x: x, y: y)
+    }
+}
+
+/// Active focus operating mode reported by `CameraSessionActor`.
+public enum FocusModeState: String, Sendable, Equatable, Codable {
+    case continuousAuto
+    case autoPoint
+    case lockedAuto
+    case manual
+
+    public var displayBadge: String? {
+        switch self {
+        case .continuousAuto, .autoPoint:
+            return nil
+        case .lockedAuto:
+            return "AF/AE LOCK"
+        case .manual:
+            return "MF"
+        }
+    }
+}
+
+/// Active exposure operating mode reported by `CameraSessionActor`.
+public enum ExposureModeState: String, Sendable, Equatable, Codable {
+    case continuousAuto
+    case lockedAuto
+    case customManual
+}
+
+/// Active white-balance operating mode reported by `CameraSessionActor`.
+public enum WhiteBalanceModeState: String, Sendable, Equatable, Codable {
+    case continuousAuto
+    case lockedManual
+}
+
+/// Runtime-discovered hardware exposure and white-balance limits and live values.
+public struct ExposureCapabilities: Sendable, Equatable, Codable {
+    public let minEV: Float
+    public let maxEV: Float
+    public let minISO: Float
+    public let maxISO: Float
+    public let minDurationSeconds: Double
+    public let maxDurationSeconds: Double
+    public let supportsCustomExposure: Bool
+    public let supportsLockedWhiteBalance: Bool
+
+    public let currentEV: Float
+    public let currentISO: Float
+    public let currentDurationSeconds: Double
+    public let currentTemperatureKelvin: Float
+    public let currentTint: Float
+    public let exposureMode: ExposureModeState
+    public let whiteBalanceMode: WhiteBalanceModeState
+
+    public init(
+        minEV: Float = -8.0,
+        maxEV: Float = 8.0,
+        minISO: Float = 50.0,
+        maxISO: Float = 3200.0,
+        minDurationSeconds: Double = 1.0 / 8000.0,
+        maxDurationSeconds: Double = 1.0,
+        supportsCustomExposure: Bool = false,
+        supportsLockedWhiteBalance: Bool = false,
+        currentEV: Float = 0.0,
+        currentISO: Float = 100.0,
+        currentDurationSeconds: Double = 1.0 / 60.0,
+        currentTemperatureKelvin: Float = ExposureController.defaultKelvin,
+        currentTint: Float = 0.0,
+        exposureMode: ExposureModeState = .continuousAuto,
+        whiteBalanceMode: WhiteBalanceModeState = .continuousAuto
+    ) {
+        self.minEV = minEV
+        self.maxEV = maxEV
+        self.minISO = minISO
+        self.maxISO = maxISO
+        self.minDurationSeconds = minDurationSeconds
+        self.maxDurationSeconds = maxDurationSeconds
+        self.supportsCustomExposure = supportsCustomExposure
+        self.supportsLockedWhiteBalance = supportsLockedWhiteBalance
+        self.currentEV = currentEV
+        self.currentISO = currentISO
+        self.currentDurationSeconds = currentDurationSeconds
+        self.currentTemperatureKelvin = currentTemperatureKelvin
+        self.currentTint = currentTint
+        self.exposureMode = exposureMode
+        self.whiteBalanceMode = whiteBalanceMode
+    }
+}
+
 /// Identifies a discovered physical or virtual camera device on the current iPhone.
 public struct LensDescriptor: Identifiable, Sendable, Equatable, Hashable {
     public let id: String                 // AVCaptureDevice.uniqueID
     public let localizedName: String
-    public let shortLabel: String         // e.g. "Auto", "0.5x", "1x", "4x", "Front"
+    public let shortLabel: String         // e.g. "Triple", "0.5×", "1×", "Tele", "Front"
     public let position: CameraPosition
     public let isVirtualDevice: Bool
     public let physicalApertureFNumber: Float
@@ -32,11 +133,11 @@ public struct LensDescriptor: Identifiable, Sendable, Equatable, Hashable {
     }
 }
 
-/// A dynamically generated optical or optical-quality zoom pill (e.g. 0.5x, 1x, 2x, 4x, 8x).
+/// A dynamically generated optical or optical-quality zoom pill (e.g. 0.5×, 1×, 2×, 4×, 8×).
 public struct ZoomPreset: Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let displayLabel: String       // e.g. "0.5×", "1×", "2×", "4×", "8×"
-    public let displayMultiplier: Double  // User-facing multiplier relative to 1x Main (e.g. 0.5, 1.0, 2.0, 4.0, 8.0)
+    public let displayMultiplier: Double  // User-facing multiplier relative to 1× Main
     public let deviceZoomFactor: Double   // Raw AVCaptureDevice.videoZoomFactor to apply
 
     public init(
@@ -62,6 +163,18 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
     public let maxDeviceZoomFactor: Double
     public let switchOverDeviceZoomFactors: [Double]
 
+    // Focus capabilities (Batch 4.3)
+    public let supportsTapToFocus: Bool
+    public let supportsManualFocus: Bool
+    public let currentFocusMode: FocusModeState
+    public let currentLensPosition: Float
+
+    // Exposure & white balance capabilities (Batch 4.4)
+    public let exposure: ExposureCapabilities
+
+    // Flash capabilities (Batch 4.5)
+    public let supportsFlash: Bool
+
     public init(
         activeLens: LensDescriptor,
         availableLenses: [LensDescriptor],
@@ -70,7 +183,13 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
         currentDeviceZoomFactor: Double,
         minDeviceZoomFactor: Double,
         maxDeviceZoomFactor: Double,
-        switchOverDeviceZoomFactors: [Double]
+        switchOverDeviceZoomFactors: [Double],
+        supportsTapToFocus: Bool = false,
+        supportsManualFocus: Bool = false,
+        currentFocusMode: FocusModeState = .continuousAuto,
+        currentLensPosition: Float = 0.5,
+        exposure: ExposureCapabilities = ExposureCapabilities(),
+        supportsFlash: Bool = false
     ) {
         self.activeLens = activeLens
         self.availableLenses = availableLenses
@@ -80,6 +199,12 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
         self.minDeviceZoomFactor = minDeviceZoomFactor
         self.maxDeviceZoomFactor = maxDeviceZoomFactor
         self.switchOverDeviceZoomFactors = switchOverDeviceZoomFactors
+        self.supportsTapToFocus = supportsTapToFocus
+        self.supportsManualFocus = supportsManualFocus
+        self.currentFocusMode = currentFocusMode
+        self.currentLensPosition = currentLensPosition
+        self.exposure = exposure
+        self.supportsFlash = supportsFlash
     }
 
     /// Converts the active raw `videoZoomFactor` into a user-facing multiplier (1.0 = Main wide lens).

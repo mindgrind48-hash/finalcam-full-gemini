@@ -2,6 +2,12 @@ import CameraEngine
 import SharedCore
 import SwiftUI
 
+private enum CameraControlDrawer: Equatable {
+    case zoom
+    case manualFocus
+    case exposureAndWB
+}
+
 /// Root navigation shell gating the live camera viewfinder behind `PermissionManager`.
 public struct RootShellView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -10,7 +16,7 @@ public struct RootShellView: View {
     @State private var cameraViewModel = CameraViewModel()
     @State private var thermalPolicy: ThermalPolicy = ThermalPolicy.current()
     @State private var isShowingGallery: Bool = false
-    @State private var isShowingZoomSlider: Bool = false
+    @State private var activeDrawer: CameraControlDrawer? = nil
 
     public init(permissions: PermissionManager) {
         self.permissions = permissions
@@ -50,18 +56,55 @@ public struct RootShellView: View {
 
     private var liveCameraView: some View {
         ZStack {
-            CameraPreviewView(session: cameraViewModel.captureSession)
+            CameraPreviewView(
+                session: cameraViewModel.captureSession,
+                onFocusTap: { normalized, screenPoint in
+                    Task {
+                        await cameraViewModel.focusAt(
+                            normalizedPoint: normalized,
+                            screenPoint: screenPoint,
+                            lock: false
+                        )
+                    }
+                },
+                onFocusLock: { normalized, screenPoint in
+                    Task {
+                        await cameraViewModel.focusAt(
+                            normalizedPoint: normalized,
+                            screenPoint: screenPoint,
+                            lock: true
+                        )
+                    }
+                }
+            )
+            .ignoresSafeArea()
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        let scale = Double(value.magnification)
+                        Task { await cameraViewModel.updatePinchZoom(magnification: scale) }
+                    }
+                    .onEnded { _ in
+                        cameraViewModel.endPinchZoom()
+                    }
+            )
+
+            AspectRatioMaskOverlay(aspectRatio: cameraViewModel.aspectRatio)
                 .ignoresSafeArea()
-                .gesture(
-                    MagnifyGesture()
-                        .onChanged { value in
-                            let scale = Double(value.magnification)
-                            Task { await cameraViewModel.updatePinchZoom(magnification: scale) }
-                        }
-                        .onEnded { _ in
-                            cameraViewModel.endPinchZoom()
-                        }
-                )
+
+            ViewfinderGridOverlay(
+                mode: cameraViewModel.gridMode,
+                aspectRatio: cameraViewModel.aspectRatio
+            )
+            .ignoresSafeArea()
+
+            if let reticlePoint = cameraViewModel.focusReticlePoint {
+                focusReticleOverlay(at: reticlePoint, locked: cameraViewModel.isFocusReticleLocked)
+            }
+
+            if let remaining = cameraViewModel.countdownRemaining {
+                CountdownOverlayView(secondsRemaining: remaining)
+            }
 
             if cameraViewModel.showShutterFlash {
                 Color.black.opacity(0.75)
@@ -82,8 +125,14 @@ public struct RootShellView: View {
                         .padding(.bottom, 10)
                         .transition(.opacity)
                 }
-                if isShowingZoomSlider && cameraViewModel.canZoom {
+                if activeDrawer == .manualFocus {
+                    manualFocusBar
+                }
+                if activeDrawer == .zoom && cameraViewModel.canZoom {
                     precisionZoomSlider
+                }
+                if activeDrawer == .exposureAndWB {
+                    exposureAndWhiteBalanceDrawer
                 }
                 zoomPresetBar
                 bottomCaptureDock
@@ -94,6 +143,25 @@ public struct RootShellView: View {
         }
     }
 
+    private func toggleDrawer(_ drawer: CameraControlDrawer) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            activeDrawer = (activeDrawer == drawer) ? nil : drawer
+        }
+    }
+
+    private func focusReticleOverlay(at point: CGPoint, locked: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .stroke(locked ? Color.yellow : Color.white, lineWidth: locked ? 2.2 : 1.6)
+            .frame(width: 72, height: 72)
+            .overlay(
+                Circle()
+                    .fill(locked ? Color.yellow : Color.white)
+                    .frame(width: 4, height: 4)
+            )
+            .position(point)
+            .allowsHitTesting(false)
+    }
+
     @ViewBuilder
     private var topStatusBar: some View {
         VStack(spacing: 8) {
@@ -101,6 +169,24 @@ public struct RootShellView: View {
                 lensPickerMenu
 
                 Spacer()
+
+                if let focusBadge = cameraViewModel.focusModeBadge {
+                    Button {
+                        Task { await cameraViewModel.resetAutoFocus() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(focusBadge)
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.yellow, in: Capsule())
+                    }
+                    .accessibilityLabel("Reset Auto Focus")
+                }
 
                 if let caps = cameraViewModel.capabilities {
                     Text(String(format: "ƒ/%.2f", caps.activeLens.physicalApertureFNumber))
@@ -117,6 +203,25 @@ public struct RootShellView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.black.opacity(0.55), in: Capsule())
+            }
+
+            quickOptionsToolbar
+
+            if cameraViewModel.capabilities != nil {
+                HStack(spacing: 8) {
+                    Text(cameraViewModel.exposureSummaryBadge)
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(cameraViewModel.isManualExposureActive ? .yellow : .white.opacity(0.85))
+                    Text("•")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text(cameraViewModel.isManualWhiteBalanceActive ? cameraViewModel.formattedKelvin : "AWB")
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(cameraViewModel.isManualWhiteBalanceActive ? .yellow : .white.opacity(0.85))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(.black.opacity(0.45), in: Capsule())
             }
 
             if let notice = thermalPolicy.userNotice {
@@ -139,6 +244,76 @@ public struct RootShellView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
+    }
+
+    private var quickOptionsToolbar: some View {
+        HStack(spacing: 8) {
+            // Flash toggle
+            Button {
+                cameraViewModel.cycleFlash()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: cameraViewModel.flashPreference.symbolName)
+                    Text(cameraViewModel.supportsFlash ? cameraViewModel.flashPreference.displayLabel : "No Flash")
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(
+                    !cameraViewModel.supportsFlash
+                    ? .white.opacity(0.45)
+                    : (cameraViewModel.flashPreference == .off ? .white : .yellow)
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.5), in: Capsule())
+            }
+            .disabled(!cameraViewModel.supportsFlash)
+            .accessibilityLabel(cameraViewModel.supportsFlash ? "Flash \(cameraViewModel.flashPreference.displayLabel)" : "Flash unavailable on active lens")
+
+            // Timer toggle
+            Button {
+                cameraViewModel.cycleTimer()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "timer")
+                    Text(cameraViewModel.timerOption.displayLabel)
+                }
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(cameraViewModel.timerOption == .off ? .white : .yellow)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.5), in: Capsule())
+            }
+            .accessibilityLabel("Shutter Timer \(cameraViewModel.timerOption.displayLabel)")
+
+            // Aspect ratio guide toggle
+            Button {
+                cameraViewModel.cycleAspectRatio()
+            } label: {
+                Text(cameraViewModel.aspectRatio.displayLabel)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(cameraViewModel.aspectRatio == .fourByThree ? .white : .yellow)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.5), in: Capsule())
+            }
+            .accessibilityLabel("Aspect Ratio \(cameraViewModel.aspectRatio.displayLabel)")
+
+            // Composition grid toggle
+            Button {
+                cameraViewModel.cycleGridMode()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "grid")
+                    Text(cameraViewModel.gridMode.displayLabel)
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(cameraViewModel.gridMode == .off ? .white : .yellow)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.5), in: Capsule())
+            }
+            .accessibilityLabel("Grid \(cameraViewModel.gridMode.displayLabel)")
+        }
     }
 
     @ViewBuilder
@@ -179,6 +354,48 @@ public struct RootShellView: View {
         }
     }
 
+    private var manualFocusBar: some View {
+        VStack(spacing: 4) {
+            if cameraViewModel.supportsManualFocus {
+                HStack(spacing: 10) {
+                    Text("MF \(cameraViewModel.formattedLensPosition)")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.yellow)
+                        .frame(minWidth: 60, alignment: .leading)
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(cameraViewModel.currentLensPosition) },
+                            set: { newPos in
+                                Task { await cameraViewModel.setManualFocus(lensPosition: Float(newPos)) }
+                            }
+                        ),
+                        in: 0.0...1.0
+                    )
+                    .tint(.yellow)
+
+                    Button("AF") {
+                        Task { await cameraViewModel.resetAutoFocus() }
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.18), in: Capsule())
+                }
+            } else {
+                Text("Manual focus is not supported on the active lens.")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.black.opacity(0.6), in: Capsule())
+        .padding(.horizontal, 24)
+        .padding(.bottom, 10)
+    }
+
     private var precisionZoomSlider: some View {
         HStack(spacing: 10) {
             Text(cameraViewModel.formattedDisplayZoom)
@@ -204,9 +421,152 @@ public struct RootShellView: View {
         .padding(.bottom, 10)
     }
 
+    private var exposureAndWhiteBalanceDrawer: some View {
+        let exp = cameraViewModel.exposureCapabilities
+        return VStack(spacing: 10) {
+            // Exposure Bias (EV)
+            HStack(spacing: 8) {
+                Text(cameraViewModel.formattedEV)
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.yellow)
+                    .frame(width: 66, alignment: .leading)
+
+                Slider(
+                    value: Binding(
+                        get: { Double(exp.currentEV) },
+                        set: { newEV in
+                            Task { await cameraViewModel.setExposureBias(Float(newEV)) }
+                        }
+                    ),
+                    in: Double(min(exp.minEV, exp.maxEV))...Double(max(exp.minEV, exp.maxEV))
+                )
+                .tint(.yellow)
+
+                Button("AE") {
+                    Task { await cameraViewModel.resetAutoExposure() }
+                }
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.white.opacity(0.18), in: Capsule())
+            }
+
+            // Manual ISO & Shutter Speed
+            if exp.supportsCustomExposure {
+                HStack(spacing: 8) {
+                    Text(cameraViewModel.formattedISO)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(cameraViewModel.isManualExposureActive ? .yellow : .white)
+                        .frame(width: 66, alignment: .leading)
+
+                    Slider(
+                        value: Binding(
+                            get: { cameraViewModel.isoSliderProgress },
+                            set: { newProgress in
+                                Task { await cameraViewModel.setISOSliderProgress(newProgress) }
+                            }
+                        ),
+                        in: 0.0...1.0
+                    )
+                    .tint(.yellow)
+                }
+
+                HStack(spacing: 8) {
+                    Text(cameraViewModel.formattedShutterSpeed)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(cameraViewModel.isManualExposureActive ? .yellow : .white)
+                        .frame(width: 66, alignment: .leading)
+
+                    Slider(
+                        value: Binding(
+                            get: { cameraViewModel.shutterSliderProgress },
+                            set: { newProgress in
+                                Task { await cameraViewModel.setShutterSliderProgress(newProgress) }
+                            }
+                        ),
+                        in: 0.0...1.0
+                    )
+                    .tint(.yellow)
+                }
+            } else {
+                Text("Manual ISO and shutter speed are not supported on the active lens.")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+
+            // White Balance (Kelvin & Tint)
+            if exp.supportsLockedWhiteBalance {
+                HStack(spacing: 8) {
+                    Text(cameraViewModel.formattedKelvin)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(cameraViewModel.isManualWhiteBalanceActive ? .yellow : .white)
+                        .frame(width: 66, alignment: .leading)
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(exp.currentTemperatureKelvin) },
+                            set: { newKelvin in
+                                Task {
+                                    await cameraViewModel.setWhiteBalance(
+                                        temperatureKelvin: Float(newKelvin),
+                                        tint: exp.currentTint
+                                    )
+                                }
+                            }
+                        ),
+                        in: Double(ExposureController.minKelvin)...Double(ExposureController.maxKelvin)
+                    )
+                    .tint(.yellow)
+
+                    Button("AWB") {
+                        Task { await cameraViewModel.resetAutoWhiteBalance() }
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.18), in: Capsule())
+                }
+
+                HStack(spacing: 8) {
+                    Text("Tint \(cameraViewModel.formattedTint)")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(cameraViewModel.isManualWhiteBalanceActive ? .yellow : .white)
+                        .frame(width: 66, alignment: .leading)
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(exp.currentTint) },
+                            set: { newTint in
+                                Task {
+                                    await cameraViewModel.setWhiteBalance(
+                                        temperatureKelvin: exp.currentTemperatureKelvin,
+                                        tint: Float(newTint)
+                                    )
+                                }
+                            }
+                        ),
+                        in: Double(ExposureController.minTint)...Double(ExposureController.maxTint)
+                    )
+                    .tint(.yellow)
+                }
+            } else {
+                Text("Manual white balance is not supported on the active lens.")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
     @ViewBuilder
     private var zoomPresetBar: some View {
-        if let caps = cameraViewModel.capabilities, caps.zoomPresets.count > 1 || cameraViewModel.canZoom {
+        if let caps = cameraViewModel.capabilities {
             HStack(spacing: 8) {
                 ForEach(caps.zoomPresets) { preset in
                     let isSelected = abs(caps.currentDeviceZoomFactor - preset.deviceZoomFactor) < 0.15
@@ -216,7 +576,7 @@ public struct RootShellView: View {
                         Text(preset.displayLabel)
                             .font(.caption.weight(isSelected ? .bold : .medium).monospacedDigit())
                             .foregroundStyle(isSelected ? .yellow : .white)
-                            .frame(minWidth: 38, minHeight: 34)
+                            .frame(minWidth: 36, minHeight: 34)
                             .background(
                                 isSelected ? Color.black.opacity(0.8) : Color.black.opacity(0.45),
                                 in: Circle()
@@ -231,18 +591,41 @@ public struct RootShellView: View {
 
                 if cameraViewModel.canZoom {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            isShowingZoomSlider.toggle()
-                        }
+                        toggleDrawer(.zoom)
                     } label: {
                         Image(systemName: "slider.horizontal.3")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(isShowingZoomSlider ? .yellow : .white)
+                            .foregroundStyle(activeDrawer == .zoom ? .yellow : .white)
                             .frame(width: 34, height: 34)
                             .background(.black.opacity(0.45), in: Circle())
                     }
                     .accessibilityLabel("Toggle Precision Zoom Slider")
                 }
+
+                Button {
+                    toggleDrawer(.manualFocus)
+                } label: {
+                    Text("MF")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(activeDrawer == .manualFocus ? .yellow : .white)
+                        .frame(width: 34, height: 34)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .accessibilityLabel("Toggle Manual Focus")
+
+                Button {
+                    toggleDrawer(.exposureAndWB)
+                } label: {
+                    Text("EV")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(
+                            (activeDrawer == .exposureAndWB || cameraViewModel.isManualExposureActive || cameraViewModel.isManualWhiteBalanceActive)
+                            ? .yellow : .white
+                        )
+                        .frame(width: 34, height: 34)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .accessibilityLabel("Toggle Exposure and White Balance Controls")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -277,21 +660,27 @@ public struct RootShellView: View {
 
             Spacer()
 
-            // Primary shutter button
+            // Primary shutter button (tapping during countdown cancels timer)
             Button {
-                Task { await cameraViewModel.capturePhoto() }
+                cameraViewModel.triggerShutter()
             } label: {
                 ZStack {
                     Circle()
-                        .stroke(.white, lineWidth: 4)
+                        .stroke(cameraViewModel.isCountingDown ? .yellow : .white, lineWidth: 4)
                         .frame(width: 76, height: 76)
-                    Circle()
-                        .fill(cameraViewModel.isCapturing ? .white.opacity(0.5) : .white)
-                        .frame(width: 64, height: 64)
+                    if cameraViewModel.isCountingDown {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(.yellow)
+                            .frame(width: 28, height: 28)
+                    } else {
+                        Circle()
+                            .fill(cameraViewModel.isCapturing ? .white.opacity(0.5) : .white)
+                            .frame(width: 64, height: 64)
+                    }
                 }
             }
             .disabled(cameraViewModel.isCapturing || cameraViewModel.isSwitchingCamera)
-            .accessibilityLabel("Capture Photo")
+            .accessibilityLabel(cameraViewModel.isCountingDown ? "Cancel Timer" : "Capture Photo")
 
             Spacer()
 

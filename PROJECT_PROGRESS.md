@@ -1,49 +1,49 @@
-# FinalCam — Project Progress Tracker
+# FinalCam — Project Progress
 
 **Last Updated:** 2027-01-01  
-**Current Phase:** Phase 4 — Camera Controls  
-**Current Batch:** Phase 4, Batch 4.2 (Smooth Zoom & Zoom Ramping — 5 of 5 tasks completed)  
-**Build Status:** Phase 3 verified **PASSED** on GitHub Actions (`ubuntu-24.04-arm` + `Xcode 27.3`). Phase 4, Batch 4.2 verified locally; push `FinalCam_Phase4_Batch4_2.zip` to verify CI build.  
-**Approval Gate:** **STOPPED — Waiting for user approval (`CONTINUE`) before starting Phase 4, Batch 4.3 (Focus & Manual Focus).**
+**Active Repository:** `https://github.com/mindgrind48-hash/finalcam-full-gemini`  
+**Bundle Identifier:** `com.mindgrind.freshcam`  
+**CI Runner & Toolchain:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (`Xcode 27.3`, `iPhoneOS27.3.sdk`) + `XcodeGen 2.48.0`
 
 ---
 
-## Completed Tasks
+## Completed Phases & Batches
 
-### Phase 1 — Research (Batch 1.1) — COMPLETED
-- [x] Tasks 1.1–1.5 (`docs/PHASE1_RESEARCH.md`, `docs/MODEL_LICENSING_AUDIT.md`, `THIRD_PARTY_NOTICES.md`, `docs/POWERSHELL_GITHUB_GUIDE.md`).
-
-### Phase 2 — Architecture (Batch 2.1) — COMPLETED
-- [x] Tasks 2.1–2.5 (`docs/PRODUCT_SPEC.md`, `docs/ARCHITECTURE.md`, `docs/DATA_MODELS.md`, `docs/TESTING_PLAN.md`).
-
-### Phase 3 — Basic Camera (Batches 3.1 & 3.2 + Build Fix 1) — COMPLETED & CI PASSED
-- [x] XcodeGen scaffold, MIT license, `ubuntu-24.04-arm` + `Xcode 27.3` CI, `SharedCore`, `CameraEngine`, `PermissionManager`, live preview, front/rear switching, shutter capture, PhotoKit gallery, and unit tests.
-
-### Phase 4 — Camera Controls: Batch 4.1 (Camera Discovery & Lens Switching) — COMPLETED
-- [x] Tasks 4.1–4.5 (`CameraCapabilities.swift`, `CameraDiscoveryService.swift`, `CameraSessionActor.selectLens`, lens picker menu, runtime zoom preset pills, `CameraDiscoveryTests.swift`).
-
-### Phase 4 — Camera Controls: Batch 4.2 (Smooth Zoom & Zoom Ramping) — COMPLETED
-- [x] **Task 4.6:** Created `Sources/CameraEngine/ZoomController.swift` with pure deterministic pinch-zoom clamping, logarithmic slider progress/zoom mapping, and safe hardware ramp-rate bounds.
-- [x] **Task 4.7:** Extended `CameraSessionActor` with `setZoomFactor(_:)`, `rampZoom(to:rate:)`, and `cancelZoomRamp()` while preserving existing preview, lens selection, flip, and shutter capture.
-- [x] **Task 4.8:** Upgraded `CameraViewModel` with smooth hardware preset ramping (`applyZoomPreset(..., smooth: true)`), pinch-to-zoom session tracking (auto-canceling any active ramp), and logarithmic slider control.
-- [x] **Task 4.9:** Wired `MagnifyGesture` pinch-to-zoom on `CameraPreviewView`, live zoom readout badge during pinch, and collapsible precision zoom slider into `RootShellView`.
-- [x] **Task 4.10:** Created `Tests/FinalCamTests/CameraZoomTests.swift` verifying pinch clamping, logarithmic slider round-trip across `1×–40×`, and ramp rate bounds.
+- **Phase 1 — Research (Batch 1.1):** COMPLETED — iPhone 17 Pro Max hardware specs, public Apple APIs, Core ML model licensing audit (MIT/Apache-2.0 only; `MITNC-1.0` and `CC-BY-NC-4.0` rejected), and PowerShell GitHub guide.
+- **Phase 2 — Architecture (Batch 2.1):** COMPLETED — Product specification, modular Swift 6 architecture, Sendable data models, and testing plan.
+- **Phase 3 — Basic Camera & CI Foundation (Batches 3.1, 3.2 + Build Fix 1):** COMPLETED & **CI PASSED on GitHub Actions (Xcode 27.3)** — XcodeGen project, Swift 6 strict concurrency (`complete`), permissions gate, live preview, front/rear camera switching, shutter capture, PhotoKit gallery, and unit tests.
+- **Phase 4, Batch 4.1 — Camera Discovery & Lens Switching:** COMPLETED — Dynamic multi-lens discovery (`CameraDiscoveryService`), lens picker menu with real fixed physical aperture (`lensAperture`), runtime zoom preset pills, and `CameraDiscoveryTests`.
+- **Phase 4, Batch 4.2 — Smooth Zoom & Zoom Ramping:** COMPLETED — `ZoomController`, hardware `rampZoom` / `cancelZoomRamp`, `MagnifyGesture` pinch-to-zoom, live zoom readout badge, logarithmic precision zoom slider, and `CameraZoomTests`.
+- **Phase 4, Batch 4.3 — Focus, Tap-to-Focus & Manual Focus:** COMPLETED — `FocusController`, tap-to-focus & long-press AF/AE lock via `captureDevicePointConverted`, manual lens position (`setFocusModeLocked(lensPosition:)`), animated focus reticle, AF/AE Lock reset pill, and `CameraFocusTests`.
+- **Phase 4, Batch 4.4 — Exposure, ISO, Shutter Speed & White Balance:** COMPLETED — `ExposureController`, runtime EV/ISO/shutter/WB capability discovery, actor-isolated custom exposure & locked WB (with safe RGB gain clamping), live telemetry pill, collapsible `EV` Pro drawer, and `CameraExposureTests`.
+- **Phase 4, Batch 4.5 — Flash, Timer, Aspect Ratio, Orientation & Grid:** COMPLETED —
+  1. Added `CaptureOptions.swift` (`FlashPreference`, `ShutterTimerOption`, `CropAspectRatio`, `GridOverlayMode`, `CaptureOrientation`) and runtime `supportsFlash` capability discovery.
+  2. Wired hardware-gated `flashMode` and `currentCaptureOrientation()` into `CameraSessionActor.swift`.
+  3. Implemented flash cycling, cancellable shutter countdown (`Off` / `3s` / `10s`), aspect-ratio guide cycling, and grid overlay cycling in `CameraViewModel.swift`.
+  4. Created `ViewfinderOverlays.swift` (Rule of Thirds / Golden Ratio grid, `16:9` / `1:1` framing mask, centered countdown badge) and integrated the quick-options toolbar and cancelable shutter button in `RootShellView.swift`.
+  5. Added `CameraCaptureOptionsTests.swift`, synced `PROJECT_PLAN.md` and `PROJECT_PROGRESS.md`, and packaged `FinalCam_Phase4_Batch4_5.zip`.
 
 ---
 
-## Errors & Blockers
-- **Errors:** None locally.
-- **CI Verification Note:** Push `FinalCam_Phase4_Batch4_2.zip` to `mindgrind48-hash/finalcam-full-gemini` to verify Xcode 27.3 compilation & unit-test build.
+## Current Build & Test Status
+
+- **Phase 3 CI Build (Xcode 27.3):** PASSED on GitHub Actions.
+- **Phase 4, Batch 4.5 Local Verification:** PASSED static brace/paren/bracket balance across all 29 Swift files, zero placeholder tokens, and clean MIT / permissive license verification.
+- **Phase 4, Batch 4.5 GitHub Actions Build:** Pending user push to `finalcam-full-gemini`.
 
 ---
 
-## Next Batch (Queued — Awaiting User Approval)
+## Known Errors / Blockers
 
-### Phase 4 — Camera Controls: Batch 4.3 (Focus, Tap-to-Focus & Manual Focus — 5 Tasks)
-1. **Task 4.11:** Extend `CameraCapabilitiesSnapshot` with runtime focus capabilities (`supportsTapToFocus`, `supportsManualFocus`, `currentFocusMode`, `currentLensPosition`).
-2. **Task 4.12:** Add `focus(atNormalizedPoint:lock:)` (point-of-interest AF/AE), `setManualFocus(lensPosition:)`, and `resetAutoFocus()` to `CameraSessionActor` with strict runtime capability checks.
-3. **Task 4.13:** Wire tap-to-focus & long-press AF/AE lock coordinate conversion (`captureDevicePointConverted(fromLayerPoint:)`) into `CameraPreviewView` and `CameraViewModel`.
-4. **Task 4.14:** Add animated focus reticle overlay, AF/AE lock pill, and collapsible Manual Focus slider (`0.0 Near – 1.0 ∞`, disabled with explanation where unsupported) to `RootShellView`.
-5. **Task 4.15:** Add `CameraFocusTests.swift` verifying normalized point clamping, lens position clamping (`0.0...1.0`), and focus capability gating.
+- None currently open.
 
-> **Reply `CONTINUE` to begin Phase 4, Batch 4.3, or `FIX` / `STATUS` / `PACKAGE` as needed.**
+---
+
+## Next Queued Batch (Waiting for User Approval)
+
+- **Phase 4, Batch 4.6 — Front-Camera Capabilities (18MP Center Stage & Dynamic Aspect Ratio)** (max 5 tasks):
+  1. Detect front-camera runtime capabilities (`supportsCenterStage`, `isCenterStageActive`, `supportsDynamicAspectRatios`, `isFrontMirroredCapture`).
+  2. Add actor-isolated front-camera framing controls (Center Stage toggle where supported, front mirror toggle, and dynamic portrait/landscape framing detection on iOS 26+ square front sensors).
+  3. Wire front-camera state and actions into `CameraViewModel.swift`.
+  4. Surface front-camera controls in `RootShellView.swift` only when the front camera is active (with clear disabled/unsupported indicators when unavailable).
+  5. Add `CameraFrontCapabilitiesTests.swift`, sync `PROJECT_PLAN.md` & `PROJECT_PROGRESS.md`, and package `FinalCam_Phase4_Batch4_6.zip`.

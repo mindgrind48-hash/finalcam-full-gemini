@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import CoreMedia
 import Foundation
 
 /// Pure-logic + AVFoundation discovery service that dynamically queries hardware lenses
@@ -67,7 +68,11 @@ public enum CameraDiscoveryService {
     public static func makeCapabilitiesSnapshot(
         activeDevice: AVCaptureDevice,
         position: CameraPosition,
-        allDevicesForPosition: [AVCaptureDevice]
+        allDevicesForPosition: [AVCaptureDevice],
+        focusMode: FocusModeState = .continuousAuto,
+        exposureMode: ExposureModeState = .continuousAuto,
+        whiteBalanceMode: WhiteBalanceModeState = .continuousAuto,
+        supportsFlash: Bool? = nil
     ) -> CameraCapabilitiesSnapshot {
         let activeDescriptor = descriptor(for: activeDevice, position: position)
         let availableDescriptors = allDevicesForPosition.map { descriptor(for: $0, position: position) }
@@ -87,6 +92,55 @@ public enum CameraDiscoveryService {
             position: position
         )
 
+        let format = activeDevice.activeFormat
+        let minDur = max(0.00001, format.minExposureDuration.seconds.isFinite ? format.minExposureDuration.seconds : 1.0 / 8000.0)
+        let maxDur = max(minDur, format.maxExposureDuration.seconds.isFinite ? format.maxExposureDuration.seconds : 1.0)
+        let currentDurRaw = activeDevice.exposureDuration.seconds
+        let currentDur = ExposureController.clampedDuration(
+            currentDurRaw.isFinite && currentDurRaw > 0 ? currentDurRaw : 1.0 / 60.0,
+            minSeconds: minDur,
+            maxSeconds: maxDur
+        )
+
+        var currentKelvin = ExposureController.defaultKelvin
+        var currentTint: Float = 0.0
+        let gains = activeDevice.deviceWhiteBalanceGains
+        let maxGain = activeDevice.maxWhiteBalanceGain
+        if maxGain >= 1.0,
+           gains.redGain >= 1.0, gains.redGain <= maxGain,
+           gains.greenGain >= 1.0, gains.greenGain <= maxGain,
+           gains.blueGain >= 1.0, gains.blueGain <= maxGain {
+            let tt = activeDevice.temperatureAndTintValues(for: gains)
+            currentKelvin = ExposureController.clampedKelvin(tt.temperature)
+            currentTint = ExposureController.clampedTint(tt.tint)
+        }
+
+        let exposureCaps = ExposureCapabilities(
+            minEV: activeDevice.minExposureTargetBias,
+            maxEV: activeDevice.maxExposureTargetBias,
+            minISO: format.minISO,
+            maxISO: format.maxISO,
+            minDurationSeconds: minDur,
+            maxDurationSeconds: maxDur,
+            supportsCustomExposure: activeDevice.isExposureModeSupported(.custom),
+            supportsLockedWhiteBalance: activeDevice.isWhiteBalanceModeSupported(.locked),
+            currentEV: ExposureController.clampedEV(
+                activeDevice.exposureTargetBias,
+                minEV: activeDevice.minExposureTargetBias,
+                maxEV: activeDevice.maxExposureTargetBias
+            ),
+            currentISO: ExposureController.clampedISO(
+                activeDevice.iso,
+                minISO: format.minISO,
+                maxISO: format.maxISO
+            ),
+            currentDurationSeconds: currentDur,
+            currentTemperatureKelvin: currentKelvin,
+            currentTint: currentTint,
+            exposureMode: exposureMode,
+            whiteBalanceMode: whiteBalanceMode
+        )
+
         return CameraCapabilitiesSnapshot(
             activeLens: activeDescriptor,
             availableLenses: availableDescriptors,
@@ -95,7 +149,13 @@ public enum CameraDiscoveryService {
             currentDeviceZoomFactor: Double(activeDevice.videoZoomFactor),
             minDeviceZoomFactor: Double(activeDevice.minAvailableVideoZoomFactor),
             maxDeviceZoomFactor: Double(activeDevice.maxAvailableVideoZoomFactor),
-            switchOverDeviceZoomFactors: switchOvers
+            switchOverDeviceZoomFactors: switchOvers,
+            supportsTapToFocus: activeDevice.isFocusPointOfInterestSupported,
+            supportsManualFocus: activeDevice.isLockingFocusWithCustomLensPositionSupported,
+            currentFocusMode: focusMode,
+            currentLensPosition: FocusController.clampedLensPosition(activeDevice.lensPosition),
+            exposure: exposureCaps,
+            supportsFlash: supportsFlash ?? (activeDevice.hasFlash && activeDevice.isFlashAvailable)
         )
     }
 
@@ -114,8 +174,6 @@ public enum CameraDiscoveryService {
             return (clamped, [ZoomPreset(displayLabel: "1×", displayMultiplier: 1.0, deviceZoomFactor: clamped)])
         }
 
-        // On triple / dual-wide virtual cameras whose first constituent is Ultra Wide,
-        // device zoom 1.0 is 0.5x and the first switch-over factor (typically 2.0) is 1x Wide.
         let baseWideFactor: Double
         if startsWithUltraWide, let firstSwitch = switchOverFactors.first, firstSwitch > 1.0 {
             baseWideFactor = firstSwitch
@@ -125,18 +183,15 @@ public enum CameraDiscoveryService {
 
         var rawDeviceFactors: [Double] = [minDeviceZoom]
 
-        // Include every hardware switch-over lens (e.g., 1x Main, 4x Telephoto on iPhone 17 Pro Max).
         for factor in switchOverFactors where factor >= minDeviceZoom && factor <= maxDeviceZoom {
             rawDeviceFactors.append(factor)
         }
 
-        // Include 2x optical-quality sensor crop on 48MP Main when within device bounds.
         if supportsHighResSensorCrop {
             let twoXFactor = baseWideFactor * 2.0
             if twoXFactor >= minDeviceZoom && twoXFactor <= maxDeviceZoom {
                 rawDeviceFactors.append(twoXFactor)
             }
-            // Include 2x optical-quality sensor crop on the longest 48MP Telephoto lens (e.g. 4x -> 8x on 17 Pro Max).
             if switchOverFactors.count >= 2, let teleSwitch = switchOverFactors.last {
                 let teleTwoX = teleSwitch * 2.0
                 if teleTwoX >= minDeviceZoom && teleTwoX <= maxDeviceZoom {
@@ -145,7 +200,6 @@ public enum CameraDiscoveryService {
             }
         }
 
-        // Deduplicate factors that are effectively identical (within 0.05) and sort ascending.
         let sorted = rawDeviceFactors.sorted()
         var uniqueFactors: [Double] = []
         for factor in sorted {

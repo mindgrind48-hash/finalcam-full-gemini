@@ -1,9 +1,10 @@
 @preconcurrency import AVFoundation
+import CoreMedia
 import Foundation
 import SharedCore
 
 /// Actor isolating all `AVCaptureSession` configuration, lifecycle, lens selection,
-/// zoom control, and capture mutations off the main thread.
+/// zoom control, focus control, exposure/WB control, and capture mutations off the main thread.
 public actor CameraSessionActor {
     public nonisolated let session: AVCaptureSession
 
@@ -16,6 +17,9 @@ public actor CameraSessionActor {
     public private(set) var currentPosition: CameraPosition = .back
     public private(set) var state: CameraSessionState = .idle
     public private(set) var capabilities: CameraCapabilitiesSnapshot?
+    private var currentFocusMode: FocusModeState = .continuousAuto
+    private var currentExposureMode: ExposureModeState = .continuousAuto
+    private var currentWhiteBalanceMode: WhiteBalanceModeState = .continuousAuto
     private var isConfigured: Bool = false
 
     public init() {
@@ -166,8 +170,240 @@ public actor CameraSessionActor {
         }
     }
 
-    /// Captures a single HEIF (or JPEG fallback) still photo with proper gravity-based rotation.
-    public func capturePhoto() async throws -> CapturedPhotoPayload {
+    /// Focuses (and optionally locks AF/AE) at a normalized `0.0...1.0` camera device point.
+    public func focus(atNormalizedPoint point: NormalizedPoint, lock: Bool) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+
+            if device.isFocusPointOfInterestSupported {
+                device.focusPointOfInterest = point.cgPoint
+                let desiredFocusMode: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
+                if device.isFocusModeSupported(desiredFocusMode) {
+                    device.focusMode = desiredFocusMode
+                }
+            }
+
+            if device.isExposurePointOfInterestSupported {
+                device.exposurePointOfInterest = point.cgPoint
+                let desiredExposureMode: AVCaptureDevice.ExposureMode = lock ? .autoExpose : .continuousAutoExposure
+                if device.isExposureModeSupported(desiredExposureMode) {
+                    device.exposureMode = desiredExposureMode
+                }
+            }
+
+            device.isSubjectAreaChangeMonitoringEnabled = !lock
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        currentFocusMode = lock ? .lockedAuto : .autoPoint
+        currentExposureMode = lock ? .lockedAuto : .continuousAuto
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
+    /// Locks hardware lens position manually (`0.0` near ... `1.0` infinity) where supported.
+    public func setManualFocus(lensPosition: Float) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+        guard device.isLockingFocusWithCustomLensPositionSupported else {
+            throw CameraError.unsupportedFormat(reason: "Manual focus is not supported on \(device.localizedName).")
+        }
+
+        let clamped = FocusController.clampedLensPosition(lensPosition)
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.setFocusModeLocked(lensPosition: clamped, completionHandler: nil)
+            device.isSubjectAreaChangeMonitoringEnabled = false
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        currentFocusMode = .manual
+        refreshCapabilitiesSnapshot(overrideLensPosition: clamped)
+        return capabilities
+    }
+
+    /// Restores continuous autofocus and continuous autoexposure.
+    public func resetAutoFocus() throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+
+            if device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            device.isSubjectAreaChangeMonitoringEnabled = false
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        currentFocusMode = .continuousAuto
+        currentExposureMode = .continuousAuto
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
+    /// Applies an exposure compensation bias (EV) clamped to the active device's hardware range.
+    public func setExposureBias(_ ev: Float) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        let clamped = ExposureController.clampedEV(
+            ev,
+            minEV: device.minExposureTargetBias,
+            maxEV: device.maxExposureTargetBias
+        )
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.exposureMode == .custom, device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+                currentExposureMode = .continuousAuto
+            }
+            device.setExposureTargetBias(clamped, completionHandler: nil)
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        refreshCapabilitiesSnapshot(overrideEV: clamped)
+        return capabilities
+    }
+
+    /// Locks custom manual ISO and shutter speed where supported by the active device.
+    public func setCustomExposure(iso: Float, durationSeconds: Double) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+        guard device.isExposureModeSupported(.custom) else {
+            throw CameraError.unsupportedFormat(reason: "Manual ISO and shutter speed are not supported on \(device.localizedName).")
+        }
+
+        let format = device.activeFormat
+        let clampedISO = ExposureController.clampedISO(iso, minISO: format.minISO, maxISO: format.maxISO)
+        let minDur = max(0.00001, format.minExposureDuration.seconds.isFinite ? format.minExposureDuration.seconds : 1.0 / 8000.0)
+        let maxDur = max(minDur, format.maxExposureDuration.seconds.isFinite ? format.maxExposureDuration.seconds : 1.0)
+        let clampedDur = ExposureController.clampedDuration(durationSeconds, minSeconds: minDur, maxSeconds: maxDur)
+        let cmDuration = CMTimeMakeWithSeconds(clampedDur, preferredTimescale: 1_000_000_000)
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.setExposureModeCustom(duration: cmDuration, iso: clampedISO, completionHandler: nil)
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        currentExposureMode = .customManual
+        refreshCapabilitiesSnapshot(overrideISO: clampedISO, overrideDurationSeconds: clampedDur)
+        return capabilities
+    }
+
+    /// Restores continuous autoexposure and resets exposure bias to 0.0 EV.
+    public func resetAutoExposure() throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            device.setExposureTargetBias(0.0, completionHandler: nil)
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        currentExposureMode = .continuousAuto
+        refreshCapabilitiesSnapshot(overrideEV: 0.0)
+        return capabilities
+    }
+
+    /// Locks manual white balance using Kelvin temperature and tint where supported.
+    public func setWhiteBalance(temperatureKelvin: Float, tint: Float) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+        guard device.isWhiteBalanceModeSupported(.locked) else {
+            throw CameraError.unsupportedFormat(reason: "Manual white balance is not supported on \(device.localizedName).")
+        }
+
+        let clampedK = ExposureController.clampedKelvin(temperatureKelvin)
+        let clampedT = ExposureController.clampedTint(tint)
+        let tt = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: clampedK, tint: clampedT)
+        let rawGains = device.deviceWhiteBalanceGains(for: tt)
+        let safeTriplet = ExposureController.clampedGains(
+            red: rawGains.redGain,
+            green: rawGains.greenGain,
+            blue: rawGains.blueGain,
+            maxGain: device.maxWhiteBalanceGain
+        )
+        let safeGains = AVCaptureDevice.WhiteBalanceGains(
+            redGain: safeTriplet.red,
+            greenGain: safeTriplet.green,
+            blueGain: safeTriplet.blue
+        )
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.setWhiteBalanceModeLocked(with: safeGains, completionHandler: nil)
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        currentWhiteBalanceMode = .lockedManual
+        refreshCapabilitiesSnapshot(overrideKelvin: clampedK, overrideTint: clampedT)
+        return capabilities
+    }
+
+    /// Restores continuous automatic white balance.
+    public func resetAutoWhiteBalance() throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        currentWhiteBalanceMode = .continuousAuto
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
+    /// Returns the active gravity-based capture orientation derived from `RotationCoordinator`.
+    public func currentCaptureOrientation() -> CaptureOrientation {
+        guard let coordinator = rotationCoordinator else { return .portrait }
+        return CaptureOrientation.from(rotationAngle: coordinator.videoRotationAngleForHorizonLevelCapture)
+    }
+
+    /// Captures a single HEIF (or JPEG fallback) still photo with gravity-based rotation and optional flash.
+    public func capturePhoto(flashMode: FlashPreference = .off) async throws -> CapturedPhotoPayload {
         guard isConfigured, session.isRunning else {
             throw CameraError.captureFailed(reason: "Camera session is not running.")
         }
@@ -195,6 +431,13 @@ public actor CameraSessionActor {
             fileExt = "jpg"
         }
 
+        let requestedFlash = flashMode.avFlashMode
+        if photoOutput.supportedFlashModes.contains(requestedFlash) {
+            settings.flashMode = requestedFlash
+        } else {
+            settings.flashMode = .off
+        }
+
         settings.photoQualityPrioritization = .balanced
         let uniqueID = settings.uniqueID
         let mirrored = (currentPosition == .front)
@@ -218,36 +461,73 @@ public actor CameraSessionActor {
         inFlightDelegates.removeValue(forKey: uniqueID)
     }
 
-    private func refreshCapabilitiesSnapshot(overrideZoomFactor: Double? = nil) {
+    private func refreshCapabilitiesSnapshot(
+        overrideZoomFactor: Double? = nil,
+        overrideLensPosition: Float? = nil,
+        overrideEV: Float? = nil,
+        overrideISO: Float? = nil,
+        overrideDurationSeconds: Double? = nil,
+        overrideKelvin: Float? = nil,
+        overrideTint: Float? = nil
+    ) {
         guard let device = activeDevice else {
             capabilities = nil
             return
         }
         let allDevices = CameraDiscoveryService.discoverDevices(for: currentPosition)
+        let outputSupportsFlash = photoOutput.supportedFlashModes.contains(.on) || photoOutput.supportedFlashModes.contains(.auto)
         let baseSnapshot = CameraDiscoveryService.makeCapabilitiesSnapshot(
             activeDevice: device,
             position: currentPosition,
-            allDevicesForPosition: allDevices
+            allDevicesForPosition: allDevices,
+            focusMode: currentFocusMode,
+            exposureMode: currentExposureMode,
+            whiteBalanceMode: currentWhiteBalanceMode,
+            supportsFlash: outputSupportsFlash && device.hasFlash
         )
 
-        if let overrideZoomFactor {
-            capabilities = CameraCapabilitiesSnapshot(
-                activeLens: baseSnapshot.activeLens,
-                availableLenses: baseSnapshot.availableLenses,
-                zoomPresets: baseSnapshot.zoomPresets,
-                baseWideZoomFactor: baseSnapshot.baseWideZoomFactor,
-                currentDeviceZoomFactor: overrideZoomFactor,
-                minDeviceZoomFactor: baseSnapshot.minDeviceZoomFactor,
-                maxDeviceZoomFactor: baseSnapshot.maxDeviceZoomFactor,
-                switchOverDeviceZoomFactors: baseSnapshot.switchOverDeviceZoomFactors
-            )
-        } else {
-            capabilities = baseSnapshot
-        }
+        let baseExp = baseSnapshot.exposure
+        let mergedExp = ExposureCapabilities(
+            minEV: baseExp.minEV,
+            maxEV: baseExp.maxEV,
+            minISO: baseExp.minISO,
+            maxISO: baseExp.maxISO,
+            minDurationSeconds: baseExp.minDurationSeconds,
+            maxDurationSeconds: baseExp.maxDurationSeconds,
+            supportsCustomExposure: baseExp.supportsCustomExposure,
+            supportsLockedWhiteBalance: baseExp.supportsLockedWhiteBalance,
+            currentEV: overrideEV ?? baseExp.currentEV,
+            currentISO: overrideISO ?? baseExp.currentISO,
+            currentDurationSeconds: overrideDurationSeconds ?? baseExp.currentDurationSeconds,
+            currentTemperatureKelvin: overrideKelvin ?? baseExp.currentTemperatureKelvin,
+            currentTint: overrideTint ?? baseExp.currentTint,
+            exposureMode: currentExposureMode,
+            whiteBalanceMode: currentWhiteBalanceMode
+        )
+
+        capabilities = CameraCapabilitiesSnapshot(
+            activeLens: baseSnapshot.activeLens,
+            availableLenses: baseSnapshot.availableLenses,
+            zoomPresets: baseSnapshot.zoomPresets,
+            baseWideZoomFactor: baseSnapshot.baseWideZoomFactor,
+            currentDeviceZoomFactor: overrideZoomFactor ?? baseSnapshot.currentDeviceZoomFactor,
+            minDeviceZoomFactor: baseSnapshot.minDeviceZoomFactor,
+            maxDeviceZoomFactor: baseSnapshot.maxDeviceZoomFactor,
+            switchOverDeviceZoomFactors: baseSnapshot.switchOverDeviceZoomFactors,
+            supportsTapToFocus: baseSnapshot.supportsTapToFocus,
+            supportsManualFocus: baseSnapshot.supportsManualFocus,
+            currentFocusMode: baseSnapshot.currentFocusMode,
+            currentLensPosition: overrideLensPosition ?? baseSnapshot.currentLensPosition,
+            exposure: mergedExp,
+            supportsFlash: baseSnapshot.supportsFlash
+        )
     }
 
     private func configureSession(for position: CameraPosition, preferredDeviceID: String?) throws {
         state = .configuring
+        currentFocusMode = .continuousAuto
+        currentExposureMode = .continuousAuto
+        currentWhiteBalanceMode = .continuousAuto
 
         let discovered = CameraDiscoveryService.discoverDevices(for: position)
         let chosenDevice: AVCaptureDevice?
