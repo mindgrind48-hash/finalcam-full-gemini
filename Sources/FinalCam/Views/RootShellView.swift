@@ -89,12 +89,14 @@ public struct RootShellView: View {
                     }
             )
 
-            AspectRatioMaskOverlay(aspectRatio: cameraViewModel.aspectRatio)
-                .ignoresSafeArea()
+            if cameraViewModel.captureMode == .photo {
+                AspectRatioMaskOverlay(aspectRatio: cameraViewModel.aspectRatio)
+                    .ignoresSafeArea()
+            }
 
             ViewfinderGridOverlay(
                 mode: cameraViewModel.gridMode,
-                aspectRatio: cameraViewModel.aspectRatio
+                aspectRatio: cameraViewModel.captureMode == .photo ? cameraViewModel.aspectRatio : .sixteenByNine
             )
             .ignoresSafeArea()
 
@@ -170,7 +172,19 @@ public struct RootShellView: View {
 
                 Spacer()
 
-                if let focusBadge = cameraViewModel.focusModeBadge {
+                if cameraViewModel.isRecordingVideo {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(.red)
+                            .frame(width: 8, height: 8)
+                        Text(cameraViewModel.formattedRecordingDuration)
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.red.opacity(0.8), in: Capsule())
+                } else if let focusBadge = cameraViewModel.focusModeBadge {
                     Button {
                         Task { await cameraViewModel.resetAutoFocus() }
                     } label: {
@@ -197,15 +211,18 @@ public struct RootShellView: View {
                         .background(.black.opacity(0.55), in: Capsule())
                 }
 
-                Text("PHOTO")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.yellow)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.black.opacity(0.55), in: Capsule())
+                captureModeSwitcher
             }
 
-            quickOptionsToolbar
+            if cameraViewModel.captureMode == .photo {
+                quickOptionsToolbar
+            } else {
+                videoSettingsToolbar
+            }
+
+            if cameraViewModel.isFrontCameraActive {
+                frontCameraToolbar
+            }
 
             if cameraViewModel.capabilities != nil {
                 HStack(spacing: 8) {
@@ -246,9 +263,135 @@ public struct RootShellView: View {
         .padding(.top, 12)
     }
 
+    private var captureModeSwitcher: some View {
+        HStack(spacing: 4) {
+            ForEach(CaptureMode.allCases, id: \.self) { mode in
+                let selected = cameraViewModel.captureMode == mode
+                Button {
+                    Task { await cameraViewModel.setCaptureMode(mode) }
+                } label: {
+                    Text(mode.displayLabel)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(selected ? (mode == .video ? .red : .yellow) : .white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(selected ? .black.opacity(0.8) : .clear, in: Capsule())
+                }
+                .disabled(cameraViewModel.isRecordingVideo || cameraViewModel.isCapturing)
+            }
+        }
+        .padding(2)
+        .background(.black.opacity(0.5), in: Capsule())
+    }
+
+    private var videoSettingsToolbar: some View {
+        let video = cameraViewModel.videoCapabilities
+        return HStack(spacing: 8) {
+            Button {
+                Task { await cameraViewModel.cycleVideoResolution() }
+            } label: {
+                Text(video.activeResolution.displayLabel)
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.yellow)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .disabled(cameraViewModel.isRecordingVideo || video.supportedResolutions.count <= 1)
+            .accessibilityLabel("Video Resolution \(video.activeResolution.displayLabel)")
+
+            Button {
+                Task { await cameraViewModel.cycleVideoFrameRate() }
+            } label: {
+                Text(video.activeFrameRate.displayLabel)
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.yellow)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .disabled(cameraViewModel.isRecordingVideo || video.supportedFrameRates.count <= 1)
+            .accessibilityLabel("Video Frame Rate \(video.activeFrameRate.displayLabel)")
+
+            Button {
+                Task { await cameraViewModel.cycleVideoCodec() }
+            } label: {
+                Text(video.activeCodec.displayLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .disabled(cameraViewModel.isRecordingVideo || video.supportedCodecs.count <= 1)
+            .accessibilityLabel("Video Codec \(video.activeCodec.displayLabel)")
+
+            HStack(spacing: 4) {
+                Image(systemName: video.isAudioAttached ? "mic.fill" : "mic.slash.fill")
+                Text(video.isAudioAttached ? "Audio" : "No Mic")
+            }
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(video.isAudioAttached ? .white.opacity(0.85) : .white.opacity(0.5))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.45), in: Capsule())
+        }
+    }
+
+    private var frontCameraToolbar: some View {
+        HStack(spacing: 8) {
+            if let mpBadge = cameraViewModel.frontResolutionBadge {
+                Text(mpBadge)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.5), in: Capsule())
+            }
+
+            Button {
+                Task { await cameraViewModel.toggleCenterStage() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "person.crop.rectangle.stack")
+                    Text(
+                        cameraViewModel.supportsCenterStage
+                        ? (cameraViewModel.isCenterStageEnabled ? "Center Stage On" : "Center Stage Off")
+                        : "Center Stage N/A"
+                    )
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(
+                    !cameraViewModel.supportsCenterStage
+                    ? .white.opacity(0.45)
+                    : (cameraViewModel.isCenterStageEnabled ? .yellow : .white)
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.black.opacity(0.5), in: Capsule())
+            }
+            .disabled(!cameraViewModel.supportsCenterStage)
+            .accessibilityLabel("Toggle Center Stage")
+
+            Button {
+                Task { await cameraViewModel.toggleMirrorFrontPhotos() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                    Text(cameraViewModel.isMirrorFrontPhotosEnabled ? "Mirror On" : "Mirror Off")
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(cameraViewModel.isMirrorFrontPhotosEnabled ? .yellow : .white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.black.opacity(0.5), in: Capsule())
+            }
+            .accessibilityLabel("Toggle Front Photo Mirroring")
+        }
+    }
+
     private var quickOptionsToolbar: some View {
         HStack(spacing: 8) {
-            // Flash toggle
             Button {
                 cameraViewModel.cycleFlash()
             } label: {
@@ -269,7 +412,6 @@ public struct RootShellView: View {
             .disabled(!cameraViewModel.supportsFlash)
             .accessibilityLabel(cameraViewModel.supportsFlash ? "Flash \(cameraViewModel.flashPreference.displayLabel)" : "Flash unavailable on active lens")
 
-            // Timer toggle
             Button {
                 cameraViewModel.cycleTimer()
             } label: {
@@ -285,7 +427,6 @@ public struct RootShellView: View {
             }
             .accessibilityLabel("Shutter Timer \(cameraViewModel.timerOption.displayLabel)")
 
-            // Aspect ratio guide toggle
             Button {
                 cameraViewModel.cycleAspectRatio()
             } label: {
@@ -298,7 +439,6 @@ public struct RootShellView: View {
             }
             .accessibilityLabel("Aspect Ratio \(cameraViewModel.aspectRatio.displayLabel)")
 
-            // Composition grid toggle
             Button {
                 cameraViewModel.cycleGridMode()
             } label: {
@@ -318,7 +458,7 @@ public struct RootShellView: View {
 
     @ViewBuilder
     private var lensPickerMenu: some View {
-        if let caps = cameraViewModel.capabilities, caps.availableLenses.count > 1 {
+        if let caps = cameraViewModel.capabilities, caps.availableLenses.count > 1, !cameraViewModel.isRecordingVideo {
             Menu {
                 ForEach(caps.availableLenses) { lens in
                     Button {
@@ -424,7 +564,6 @@ public struct RootShellView: View {
     private var exposureAndWhiteBalanceDrawer: some View {
         let exp = cameraViewModel.exposureCapabilities
         return VStack(spacing: 10) {
-            // Exposure Bias (EV)
             HStack(spacing: 8) {
                 Text(cameraViewModel.formattedEV)
                     .font(.caption2.weight(.bold).monospacedDigit())
@@ -452,7 +591,6 @@ public struct RootShellView: View {
                 .background(.white.opacity(0.18), in: Capsule())
             }
 
-            // Manual ISO & Shutter Speed
             if exp.supportsCustomExposure {
                 HStack(spacing: 8) {
                     Text(cameraViewModel.formattedISO)
@@ -495,7 +633,6 @@ public struct RootShellView: View {
                     .foregroundStyle(.white.opacity(0.75))
             }
 
-            // White Balance (Kelvin & Tint)
             if exp.supportsLockedWhiteBalance {
                 HStack(spacing: 8) {
                     Text(cameraViewModel.formattedKelvin)
@@ -656,11 +793,12 @@ public struct RootShellView: View {
                     }
                 }
             }
+            .disabled(cameraViewModel.isRecordingVideo)
             .accessibilityLabel("Open Gallery")
 
             Spacer()
 
-            // Primary shutter button (tapping during countdown cancels timer)
+            // Primary shutter / record button
             Button {
                 cameraViewModel.triggerShutter()
             } label: {
@@ -668,7 +806,17 @@ public struct RootShellView: View {
                     Circle()
                         .stroke(cameraViewModel.isCountingDown ? .yellow : .white, lineWidth: 4)
                         .frame(width: 76, height: 76)
-                    if cameraViewModel.isCountingDown {
+                    if cameraViewModel.captureMode == .video {
+                        if cameraViewModel.isRecordingVideo {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(.red)
+                                .frame(width: 28, height: 28)
+                        } else {
+                            Circle()
+                                .fill(.red)
+                                .frame(width: 62, height: 62)
+                        }
+                    } else if cameraViewModel.isCountingDown {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(.yellow)
                             .frame(width: 28, height: 28)
@@ -680,7 +828,11 @@ public struct RootShellView: View {
                 }
             }
             .disabled(cameraViewModel.isCapturing || cameraViewModel.isSwitchingCamera)
-            .accessibilityLabel(cameraViewModel.isCountingDown ? "Cancel Timer" : "Capture Photo")
+            .accessibilityLabel(
+                cameraViewModel.captureMode == .video
+                ? (cameraViewModel.isRecordingVideo ? "Stop Recording" : "Start Recording")
+                : (cameraViewModel.isCountingDown ? "Cancel Timer" : "Capture Photo")
+            )
 
             Spacer()
 
@@ -694,7 +846,7 @@ public struct RootShellView: View {
                     .frame(width: 52, height: 52)
                     .background(.black.opacity(0.5), in: Circle())
             }
-            .disabled(cameraViewModel.isSwitchingCamera || cameraViewModel.isCapturing)
+            .disabled(cameraViewModel.isSwitchingCamera || cameraViewModel.isCapturing || cameraViewModel.isRecordingVideo)
             .accessibilityLabel("Switch Camera")
         }
         .padding(.horizontal, 28)

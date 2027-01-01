@@ -2,8 +2,8 @@
 import CoreMedia
 import Foundation
 
-/// Pure-logic + AVFoundation discovery service that dynamically queries hardware lenses
-/// and computes optical-quality zoom presets without hardcoding unsupported hardware.
+/// Pure-logic + AVFoundation discovery service that dynamically queries hardware lenses,
+/// zoom presets, exposure/WB limits, front-camera features, and video recording capabilities.
 public enum CameraDiscoveryService {
     /// Discovers all available virtual and physical camera devices for a given position.
     public static func discoverDevices(for position: CameraPosition) -> [AVCaptureDevice] {
@@ -64,6 +64,72 @@ public enum CameraDiscoveryService {
         )
     }
 
+    /// Discovers runtime-supported video resolutions, frame rates, and codecs for a device.
+    public static func discoverVideoCapabilities(
+        for device: AVCaptureDevice,
+        availableCodecTypes: [AVVideoCodecType],
+        requestedResolution: VideoResolutionPreset,
+        requestedFrameRate: VideoFrameRate,
+        requestedCodec: VideoCodecOption,
+        isAudioAttached: Bool
+    ) -> VideoCapabilities {
+        var resolutions: [VideoResolutionPreset] = []
+        for preset in VideoResolutionPreset.allCases {
+            let hasFormat = device.formats.contains { format in
+                let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                return dims.width >= preset.targetWidth && dims.height >= preset.targetHeight
+            }
+            if hasFormat {
+                resolutions.append(preset)
+            }
+        }
+        if resolutions.isEmpty {
+            resolutions = [.hd1080p]
+        }
+
+        let resolvedResolution = resolutions.contains(requestedResolution) ? requestedResolution : resolutions[0]
+
+        var frameRates: [VideoFrameRate] = []
+        for fps in VideoFrameRate.allCases {
+            let supported = device.formats.contains { format in
+                let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                guard dims.width == resolvedResolution.targetWidth,
+                      dims.height == resolvedResolution.targetHeight else {
+                    return false
+                }
+                return format.videoSupportedFrameRateRanges.contains { range in
+                    Double(fps.rawValue) >= range.minFrameRate - 0.5 && Double(fps.rawValue) <= range.maxFrameRate + 0.5
+                }
+            }
+            if supported {
+                frameRates.append(fps)
+            }
+        }
+        if frameRates.isEmpty {
+            frameRates = [.fps30]
+        }
+        let resolvedFrameRate = frameRates.contains(requestedFrameRate) ? requestedFrameRate : frameRates[0]
+
+        var codecs: [VideoCodecOption] = []
+        for option in VideoCodecOption.allCases where availableCodecTypes.contains(option.avCodecType) {
+            codecs.append(option)
+        }
+        if codecs.isEmpty {
+            codecs = [.hevc, .h264]
+        }
+        let resolvedCodec = codecs.contains(requestedCodec) ? requestedCodec : codecs[0]
+
+        return VideoCapabilities(
+            supportedResolutions: resolutions,
+            supportedFrameRates: frameRates,
+            supportedCodecs: codecs,
+            activeResolution: resolvedResolution,
+            activeFrameRate: resolvedFrameRate,
+            activeCodec: resolvedCodec,
+            isAudioAttached: isAudioAttached
+        )
+    }
+
     /// Builds a complete runtime capability snapshot for the currently active `AVCaptureDevice`.
     public static func makeCapabilitiesSnapshot(
         activeDevice: AVCaptureDevice,
@@ -72,7 +138,10 @@ public enum CameraDiscoveryService {
         focusMode: FocusModeState = .continuousAuto,
         exposureMode: ExposureModeState = .continuousAuto,
         whiteBalanceMode: WhiteBalanceModeState = .continuousAuto,
-        supportsFlash: Bool? = nil
+        supportsFlash: Bool? = nil,
+        isMirrorFrontPhotosEnabled: Bool = true,
+        captureMode: CaptureMode = .photo,
+        videoCapabilities: VideoCapabilities = VideoCapabilities()
     ) -> CameraCapabilitiesSnapshot {
         let activeDescriptor = descriptor(for: activeDevice, position: position)
         let availableDescriptors = allDevicesForPosition.map { descriptor(for: $0, position: position) }
@@ -141,6 +210,24 @@ public enum CameraDiscoveryService {
             whiteBalanceMode: whiteBalanceMode
         )
 
+        let frontCaps: FrontCameraCapabilities?
+        if position == .front {
+            let maxDims = format.supportedMaxPhotoDimensions.max {
+                Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
+            }
+            frontCaps = FrontCameraCapabilities(
+                supportsCenterStage: format.isCenterStageSupported,
+                isCenterStageEnabled: AVCaptureDevice.isCenterStageEnabled,
+                isCenterStageActive: activeDevice.isCenterStageActive,
+                supportsAutofocus: activeDevice.isFocusModeSupported(.continuousAutoFocus),
+                maxPhotoWidth: Int(maxDims?.width ?? 0),
+                maxPhotoHeight: Int(maxDims?.height ?? 0),
+                isMirrorFrontPhotosEnabled: isMirrorFrontPhotosEnabled
+            )
+        } else {
+            frontCaps = nil
+        }
+
         return CameraCapabilitiesSnapshot(
             activeLens: activeDescriptor,
             availableLenses: availableDescriptors,
@@ -155,7 +242,10 @@ public enum CameraDiscoveryService {
             currentFocusMode: focusMode,
             currentLensPosition: FocusController.clampedLensPosition(activeDevice.lensPosition),
             exposure: exposureCaps,
-            supportsFlash: supportsFlash ?? (activeDevice.hasFlash && activeDevice.isFlashAvailable)
+            supportsFlash: supportsFlash ?? (activeDevice.hasFlash && activeDevice.isFlashAvailable),
+            frontCapabilities: frontCaps,
+            captureMode: captureMode,
+            video: videoCapabilities
         )
     }
 

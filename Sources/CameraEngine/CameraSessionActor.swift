@@ -4,22 +4,34 @@ import Foundation
 import SharedCore
 
 /// Actor isolating all `AVCaptureSession` configuration, lifecycle, lens selection,
-/// zoom control, focus control, exposure/WB control, and capture mutations off the main thread.
+/// zoom control, focus control, exposure/WB control, front-camera controls, photo capture,
+/// and video recording off the main thread.
 public actor CameraSessionActor {
     public nonisolated let session: AVCaptureSession
 
     private let photoOutput = AVCapturePhotoOutput()
+    private let movieFileOutput = AVCaptureMovieFileOutput()
     private var activeInput: AVCaptureDeviceInput?
+    private var audioInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var inFlightDelegates: [Int64: PhotoCaptureDelegate] = [:]
+    private var activeVideoDelegate: VideoRecordingDelegate?
+    private var recordingStartDate: Date?
 
     public private(set) var currentPosition: CameraPosition = .back
     public private(set) var state: CameraSessionState = .idle
     public private(set) var capabilities: CameraCapabilitiesSnapshot?
+    public private(set) var captureMode: CaptureMode = .photo
+    public private(set) var isRecordingVideo: Bool = false
+
     private var currentFocusMode: FocusModeState = .continuousAuto
     private var currentExposureMode: ExposureModeState = .continuousAuto
     private var currentWhiteBalanceMode: WhiteBalanceModeState = .continuousAuto
+    private var mirrorFrontPhotos: Bool = true
+    private var selectedVideoResolution: VideoResolutionPreset = .uhd4K
+    private var selectedVideoFrameRate: VideoFrameRate = .fps30
+    private var selectedVideoCodec: VideoCodecOption = .hevc
     private var isConfigured: Bool = false
 
     public init() {
@@ -47,6 +59,10 @@ public actor CameraSessionActor {
 
     /// Stops the capture session cleanly when backgrounded or dismissed.
     public func stopSession() -> CameraSessionState {
+        if movieFileOutput.isRecording {
+            movieFileOutput.stopRecording()
+        }
+        isRecordingVideo = false
         if session.isRunning {
             session.stopRunning()
         }
@@ -55,8 +71,131 @@ public actor CameraSessionActor {
         return state
     }
 
+    /// Switches between Photo and Video capture modes safely (blocked while actively recording).
+    public func setCaptureMode(_ mode: CaptureMode) throws -> CameraCapabilitiesSnapshot? {
+        guard !isRecordingVideo else {
+            throw CameraError.captureFailed(reason: "Stop recording before switching capture mode.")
+        }
+        guard mode != captureMode else { return capabilities }
+
+        captureMode = mode
+        try configureSession(for: currentPosition, preferredDeviceID: activeDevice?.uniqueID)
+        if !session.isRunning {
+            session.startRunning()
+        }
+        let name = activeDevice?.localizedName ?? "Camera"
+        state = .running(position: currentPosition, deviceName: name)
+        refreshCapabilitiesSnapshot()
+        AppLogger.camera.info("Switched capture mode to \(mode.displayLabel, privacy: .public)")
+        return capabilities
+    }
+
+    /// Updates video resolution, frame rate, and codec against runtime-supported hardware formats.
+    public func updateVideoSettings(
+        resolution: VideoResolutionPreset? = nil,
+        frameRate: VideoFrameRate? = nil,
+        codec: VideoCodecOption? = nil
+    ) throws -> CameraCapabilitiesSnapshot? {
+        guard !isRecordingVideo else {
+            throw CameraError.captureFailed(reason: "Stop recording before changing video settings.")
+        }
+        if let resolution { selectedVideoResolution = resolution }
+        if let frameRate { selectedVideoFrameRate = frameRate }
+        if let codec { selectedVideoCodec = codec }
+
+        if captureMode == .video {
+            try applyActiveVideoFormat()
+        }
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
+    /// Starts recording a video clip to a temporary `.mov` URL using the active codec and rotation.
+    public func startVideoRecording() throws {
+        guard captureMode == .video else {
+            throw CameraError.captureFailed(reason: "Switch to Video mode before recording.")
+        }
+        guard isConfigured, session.isRunning else {
+            throw CameraError.captureFailed(reason: "Camera session is not running.")
+        }
+        guard !isRecordingVideo, !movieFileOutput.isRecording else {
+            return
+        }
+
+        guard let connection = movieFileOutput.connection(with: .video) else {
+            throw CameraError.configurationFailed(reason: "Video output connection is unavailable.")
+        }
+
+        if let coordinator = rotationCoordinator {
+            let angle = coordinator.videoRotationAngleForHorizonLevelCapture
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+        }
+        if connection.isVideoMirroringSupported {
+            connection.isVideoMirrored = (currentPosition == .front) && mirrorFrontPhotos
+        }
+        if connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .auto
+        }
+
+        let desiredCodec = selectedVideoCodec.avCodecType
+        if movieFileOutput.availableVideoCodecTypes.contains(desiredCodec) {
+            movieFileOutput.setOutputSettings([AVVideoCodecKey: desiredCodec], for: connection)
+        }
+
+        let filename = "FinalCam_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(6)).mov"
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+
+        let delegate = VideoRecordingDelegate { [weak self] in
+            Task {
+                await self?.markVideoRecordingFinished()
+            }
+        }
+        activeVideoDelegate = delegate
+        recordingStartDate = Date()
+        isRecordingVideo = true
+        movieFileOutput.startRecording(to: tempURL, recordingDelegate: delegate)
+        AppLogger.camera.info("Started video recording at \(self.selectedVideoResolution.displayLabel, privacy: .public) \(self.selectedVideoFrameRate.displayLabel, privacy: .public)")
+    }
+
+    /// Stops the active video recording and returns the completed file payload for PhotoKit import.
+    public func stopVideoRecording() async throws -> RecordedVideoPayload {
+        guard let delegate = activeVideoDelegate else {
+            isRecordingVideo = false
+            throw CameraError.captureFailed(reason: "No active video recording to stop.")
+        }
+
+        if movieFileOutput.isRecording {
+            movieFileOutput.stopRecording()
+        }
+
+        let fileURL = try await delegate.waitForCompletion()
+        let elapsed = Date().timeIntervalSince(recordingStartDate ?? Date())
+        activeVideoDelegate = nil
+        recordingStartDate = nil
+        isRecordingVideo = false
+
+        let caps = capabilities?.video ?? VideoCapabilities()
+        return RecordedVideoPayload(
+            fileURL: fileURL,
+            durationSeconds: elapsed,
+            recordedAt: Date(),
+            resolution: caps.activeResolution,
+            frameRate: caps.activeFrameRate,
+            codec: caps.activeCodec
+        )
+    }
+
+    private func markVideoRecordingFinished() {
+        isRecordingVideo = false
+    }
+
     /// Switches between rear and front cameras dynamically.
     public func toggleCameraPosition() throws -> CameraSessionState {
+        guard !isRecordingVideo else {
+            throw CameraError.captureFailed(reason: "Stop recording before switching cameras.")
+        }
         let nextPosition = currentPosition.toggled
         try configureSession(for: nextPosition, preferredDeviceID: nil)
         if !session.isRunning {
@@ -71,6 +210,9 @@ public actor CameraSessionActor {
 
     /// Switches to a specific discovered virtual or physical lens by `AVCaptureDevice.uniqueID`.
     public func selectLens(uniqueID: String) throws -> CameraSessionState {
+        guard !isRecordingVideo else {
+            throw CameraError.captureFailed(reason: "Stop recording before changing lenses.")
+        }
         let discovered = CameraDiscoveryService.discoverDevices(for: currentPosition)
         guard let target = discovered.first(where: { $0.uniqueID == uniqueID }) else {
             throw CameraError.cameraUnavailable
@@ -396,6 +538,28 @@ public actor CameraSessionActor {
         return capabilities
     }
 
+    /// Toggles Center Stage framing on supported front-camera hardware/formats.
+    public func setCenterStageEnabled(_ enabled: Bool) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice, currentPosition == .front else {
+            throw CameraError.unsupportedFormat(reason: "Center Stage is only available on the front camera.")
+        }
+        guard device.activeFormat.isCenterStageSupported else {
+            throw CameraError.unsupportedFormat(reason: "Center Stage is not supported on the active front camera format.")
+        }
+
+        AVCaptureDevice.centerStageControlMode = .cooperative
+        AVCaptureDevice.isCenterStageEnabled = enabled
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
+    /// Controls whether captured front-camera photos/videos are horizontally mirrored to match the viewfinder.
+    public func setMirrorFrontPhotos(_ enabled: Bool) -> CameraCapabilitiesSnapshot? {
+        mirrorFrontPhotos = enabled
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
     /// Returns the active gravity-based capture orientation derived from `RotationCoordinator`.
     public func currentCaptureOrientation() -> CaptureOrientation {
         guard let coordinator = rotationCoordinator else { return .portrait }
@@ -408,6 +572,8 @@ public actor CameraSessionActor {
             throw CameraError.captureFailed(reason: "Camera session is not running.")
         }
 
+        let shouldMirror = (currentPosition == .front) && mirrorFrontPhotos
+
         if let connection = photoOutput.connection(with: .video) {
             if let coordinator = rotationCoordinator {
                 let angle = coordinator.videoRotationAngleForHorizonLevelCapture
@@ -416,7 +582,7 @@ public actor CameraSessionActor {
                 }
             }
             if connection.isVideoMirroringSupported {
-                connection.isVideoMirrored = (currentPosition == .front)
+                connection.isVideoMirrored = shouldMirror
             }
         }
 
@@ -440,11 +606,10 @@ public actor CameraSessionActor {
 
         settings.photoQualityPrioritization = .balanced
         let uniqueID = settings.uniqueID
-        let mirrored = (currentPosition == .front)
 
         return try await withCheckedThrowingContinuation { continuation in
             let delegate = PhotoCaptureDelegate(
-                isMirrored: mirrored,
+                isMirrored: shouldMirror,
                 preferredExtension: fileExt,
                 continuation: continuation
             ) { [weak self] finishedID in
@@ -459,6 +624,46 @@ public actor CameraSessionActor {
 
     private func removeDelegate(for uniqueID: Int64) {
         inFlightDelegates.removeValue(forKey: uniqueID)
+    }
+
+    private func applyActiveVideoFormat() throws {
+        guard let device = activeDevice else { return }
+        let videoCaps = CameraDiscoveryService.discoverVideoCapabilities(
+            for: device,
+            availableCodecTypes: movieFileOutput.availableVideoCodecTypes,
+            requestedResolution: selectedVideoResolution,
+            requestedFrameRate: selectedVideoFrameRate,
+            requestedCodec: selectedVideoCodec,
+            isAudioAttached: audioInput != nil
+        )
+        selectedVideoResolution = videoCaps.activeResolution
+        selectedVideoFrameRate = videoCaps.activeFrameRate
+        selectedVideoCodec = videoCaps.activeCodec
+
+        let targetFPS = Double(selectedVideoFrameRate.rawValue)
+        let matchingFormat = device.formats.first { format in
+            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            guard dims.width == selectedVideoResolution.targetWidth,
+                  dims.height == selectedVideoResolution.targetHeight else {
+                return false
+            }
+            return format.videoSupportedFrameRateRanges.contains { range in
+                targetFPS >= range.minFrameRate - 0.5 && targetFPS <= range.maxFrameRate + 0.5
+            }
+        }
+
+        if let matchingFormat {
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.activeFormat = matchingFormat
+                let frameDuration = CMTime(value: 1, timescale: CMTimeScale(selectedVideoFrameRate.rawValue))
+                device.activeVideoMinFrameDuration = frameDuration
+                device.activeVideoMaxFrameDuration = frameDuration
+            } catch {
+                throw CameraError.configurationFailed(reason: error.localizedDescription)
+            }
+        }
     }
 
     private func refreshCapabilitiesSnapshot(
@@ -476,6 +681,18 @@ public actor CameraSessionActor {
         }
         let allDevices = CameraDiscoveryService.discoverDevices(for: currentPosition)
         let outputSupportsFlash = photoOutput.supportedFlashModes.contains(.on) || photoOutput.supportedFlashModes.contains(.auto)
+        let videoCaps = CameraDiscoveryService.discoverVideoCapabilities(
+            for: device,
+            availableCodecTypes: movieFileOutput.availableVideoCodecTypes,
+            requestedResolution: selectedVideoResolution,
+            requestedFrameRate: selectedVideoFrameRate,
+            requestedCodec: selectedVideoCodec,
+            isAudioAttached: audioInput != nil
+        )
+        selectedVideoResolution = videoCaps.activeResolution
+        selectedVideoFrameRate = videoCaps.activeFrameRate
+        selectedVideoCodec = videoCaps.activeCodec
+
         let baseSnapshot = CameraDiscoveryService.makeCapabilitiesSnapshot(
             activeDevice: device,
             position: currentPosition,
@@ -483,7 +700,10 @@ public actor CameraSessionActor {
             focusMode: currentFocusMode,
             exposureMode: currentExposureMode,
             whiteBalanceMode: currentWhiteBalanceMode,
-            supportsFlash: outputSupportsFlash && device.hasFlash
+            supportsFlash: outputSupportsFlash && device.hasFlash,
+            isMirrorFrontPhotosEnabled: mirrorFrontPhotos,
+            captureMode: captureMode,
+            videoCapabilities: videoCaps
         )
 
         let baseExp = baseSnapshot.exposure
@@ -519,7 +739,10 @@ public actor CameraSessionActor {
             currentFocusMode: baseSnapshot.currentFocusMode,
             currentLensPosition: overrideLensPosition ?? baseSnapshot.currentLensPosition,
             exposure: mergedExp,
-            supportsFlash: baseSnapshot.supportsFlash
+            supportsFlash: baseSnapshot.supportsFlash,
+            frontCapabilities: baseSnapshot.frontCapabilities,
+            captureMode: captureMode,
+            video: videoCaps
         )
     }
 
@@ -555,7 +778,16 @@ public actor CameraSessionActor {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
 
-        session.sessionPreset = .photo
+        if captureMode == .photo {
+            session.sessionPreset = .photo
+        } else {
+            let targetPreset = selectedVideoResolution.sessionPreset
+            if session.canSetSessionPreset(targetPreset) {
+                session.sessionPreset = targetPreset
+            } else {
+                session.sessionPreset = .high
+            }
+        }
 
         if let existingInput = activeInput {
             session.removeInput(existingInput)
@@ -571,19 +803,51 @@ public actor CameraSessionActor {
         }
         session.addInput(newInput)
 
-        if !session.outputs.contains(photoOutput) {
-            guard session.canAddOutput(photoOutput) else {
-                let err = CameraError.configurationFailed(reason: "Unable to attach AVCapturePhotoOutput.")
-                state = .failed(message: err.localizedDescription)
-                throw err
+        // Attach audio input only in video mode when microphone access is granted.
+        if captureMode == .video {
+            if audioInput == nil,
+               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+               let mic = AVCaptureDevice.default(for: .audio),
+               let micInput = try? AVCaptureDeviceInput(device: mic),
+               session.canAddInput(micInput) {
+                session.addInput(micInput)
+                audioInput = micInput
             }
-            session.addOutput(photoOutput)
+        } else if let existingAudio = audioInput {
+            session.removeInput(existingAudio)
+            audioInput = nil
         }
 
-        if let maxDimensions = device.activeFormat.supportedMaxPhotoDimensions.max(by: {
-            Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
-        }) {
-            photoOutput.maxPhotoDimensions = maxDimensions
+        // Attach appropriate output for the active capture mode.
+        if captureMode == .photo {
+            if session.outputs.contains(movieFileOutput) {
+                session.removeOutput(movieFileOutput)
+            }
+            if !session.outputs.contains(photoOutput) {
+                guard session.canAddOutput(photoOutput) else {
+                    let err = CameraError.configurationFailed(reason: "Unable to attach AVCapturePhotoOutput.")
+                    state = .failed(message: err.localizedDescription)
+                    throw err
+                }
+                session.addOutput(photoOutput)
+            }
+            if let maxDimensions = device.activeFormat.supportedMaxPhotoDimensions.max(by: {
+                Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
+            }) {
+                photoOutput.maxPhotoDimensions = maxDimensions
+            }
+        } else {
+            if session.outputs.contains(photoOutput) {
+                session.removeOutput(photoOutput)
+            }
+            if !session.outputs.contains(movieFileOutput) {
+                guard session.canAddOutput(movieFileOutput) else {
+                    let err = CameraError.configurationFailed(reason: "Unable to attach AVCaptureMovieFileOutput.")
+                    state = .failed(message: err.localizedDescription)
+                    throw err
+                }
+                session.addOutput(movieFileOutput)
+            }
         }
 
         // Start rear virtual multi-cameras at 1x Wide rather than 0.5x Ultra Wide.
@@ -606,5 +870,9 @@ public actor CameraSessionActor {
         currentPosition = position
         rotationCoordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
         isConfigured = true
+
+        if captureMode == .video {
+            try? applyActiveVideoFormat()
+        }
     }
 }

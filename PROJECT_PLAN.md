@@ -62,8 +62,8 @@
 - **Batch 4.3 [COMPLETED]:** Tap-to-focus, long-press AF/AE lock, animated focus reticle indicator, manual lens position (`setFocusModeLocked(lensPosition:)`) where supported (`FocusController`), and `CameraFocusTests`.
 - **Batch 4.4 [COMPLETED]:** Exposure bias (EV), manual ISO & shutter speed (`setExposureModeCustom`), manual white balance Kelvin/tint (`setWhiteBalanceModeLocked` with safe RGB gain clamping), live exposure telemetry pill (`ExposureController`), and `CameraExposureTests`.
 - **Batch 4.5 [COMPLETED]:** Flash (`Off`/`Auto`/`On` gated by runtime hardware support), cancellable countdown shutter timer (`Off`/`3s`/`10s`), aspect-ratio framing guides (`4:3`/`16:9`/`1:1`), composition grid overlays (Rule of Thirds / Golden Ratio), gravity-based capture orientation (`CaptureOptions`), and `CameraCaptureOptionsTests`.
-- **Batch 4.6:** Front-camera 18MP Center Stage capabilities (`AVCaptureSmartFramingMonitor`, `supportedDynamicAspectRatios` on iOS 26+, Retina Flash, portrait/depth availability check).
-- **Batch 4.7:** Video recording (`AVCaptureMovieFileOutput` / `AVAssetWriter`), dynamic resolution/FPS discovery (up to 4K 120fps on Main where supported), codecs (HEVC, H.264, ProRes where supported), stabilization, and audio input.
+- **Batch 4.6 [COMPLETED]:** Front-camera runtime capability discovery (`FrontCameraCapabilities`), dynamic megapixel resolution reporting, Center Stage toggle (`.cooperative` mode where supported), front-photo mirroring toggle, and `CameraFrontCapabilitiesTests`.
+- **Batch 4.7 [COMPLETED]:** Video recording (`VideoConfiguration`, `VideoRecordingDelegate`, `AVCaptureMovieFileOutput`, gated microphone audio input, runtime 1080p/4K + 24/30/60fps + HEVC/H.264 discovery, PhotoKit video saving, Photo/Video mode switcher, recording timer HUD, and `CameraVideoTests`).
 - **Acceptance Criteria:** Every visible control is either dynamically supported and functional or explicitly disabled with a clear hardware explanation.
 
 ### Phase 5 — Photo Formats & Metadata Verification

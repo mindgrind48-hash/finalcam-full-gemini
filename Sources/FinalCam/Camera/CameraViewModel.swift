@@ -31,9 +31,15 @@ public final class CameraViewModel {
     public private(set) var gridMode: GridOverlayMode = .off
     public private(set) var countdownRemaining: Int?
 
+    // Video recording state (Batch 4.7)
+    public private(set) var captureMode: CaptureMode = .photo
+    public private(set) var isRecordingVideo: Bool = false
+    public private(set) var recordingElapsedSeconds: Int = 0
+
     private var pinchStartDeviceZoom: Double?
     private var reticleHideTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
+    private var recordingTimerTask: Task<Void, Never>?
 
     public var captureSession: AVCaptureSession {
         sessionActor.session
@@ -45,6 +51,42 @@ public final class CameraViewModel {
 
     public var supportsFlash: Bool {
         capabilities?.supportsFlash ?? false
+    }
+
+    // MARK: - Video Readouts (Batch 4.7)
+
+    public var videoCapabilities: VideoCapabilities {
+        capabilities?.video ?? VideoCapabilities()
+    }
+
+    public var formattedRecordingDuration: String {
+        VideoConfigurationValidator.formatDuration(seconds: recordingElapsedSeconds)
+    }
+
+    // MARK: - Front-Camera Readouts (Batch 4.6)
+
+    public var isFrontCameraActive: Bool {
+        activePosition == .front
+    }
+
+    public var frontCapabilities: FrontCameraCapabilities? {
+        capabilities?.frontCapabilities
+    }
+
+    public var supportsCenterStage: Bool {
+        frontCapabilities?.supportsCenterStage ?? false
+    }
+
+    public var isCenterStageEnabled: Bool {
+        frontCapabilities?.isCenterStageEnabled ?? false
+    }
+
+    public var isMirrorFrontPhotosEnabled: Bool {
+        frontCapabilities?.isMirrorFrontPhotosEnabled ?? true
+    }
+
+    public var frontResolutionBadge: String? {
+        frontCapabilities?.formattedMaxResolution
     }
 
     public var formattedDisplayZoom: String {
@@ -157,6 +199,7 @@ public final class CameraViewModel {
             let nextState = try await sessionActor.startSession(position: activePosition)
             sessionState = nextState
             capabilities = await sessionActor.capabilities
+            captureMode = await sessionActor.captureMode
             if !supportsFlash {
                 flashPreference = .off
             }
@@ -169,11 +212,124 @@ public final class CameraViewModel {
 
     public func stop() async {
         cancelCountdown()
+        stopRecordingTimer()
+        if isRecordingVideo {
+            isRecordingVideo = false
+        }
         sessionState = await sessionActor.stopSession()
     }
 
+    // MARK: - Capture Mode & Video Controls (Batch 4.7)
+
+    public func setCaptureMode(_ mode: CaptureMode) async {
+        guard mode != captureMode, !isRecordingVideo, !isCapturing, !isSwitchingCamera else { return }
+        cancelCountdown()
+        isSwitchingCamera = true
+        errorBanner = nil
+        defer { isSwitchingCamera = false }
+
+        do {
+            capabilities = try await sessionActor.setCaptureMode(mode)
+            captureMode = mode
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func cycleVideoResolution() async {
+        guard !isRecordingVideo, !isSwitchingCamera else { return }
+        let caps = videoCapabilities
+        let next = VideoConfigurationValidator.nextOption(
+            after: caps.activeResolution,
+            in: caps.supportedResolutions
+        )
+        guard next != caps.activeResolution else { return }
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.updateVideoSettings(resolution: next)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func cycleVideoFrameRate() async {
+        guard !isRecordingVideo, !isSwitchingCamera else { return }
+        let caps = videoCapabilities
+        let next = VideoConfigurationValidator.nextOption(
+            after: caps.activeFrameRate,
+            in: caps.supportedFrameRates
+        )
+        guard next != caps.activeFrameRate else { return }
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.updateVideoSettings(frameRate: next)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func cycleVideoCodec() async {
+        guard !isRecordingVideo, !isSwitchingCamera else { return }
+        let caps = videoCapabilities
+        let next = VideoConfigurationValidator.nextOption(
+            after: caps.activeCodec,
+            in: caps.supportedCodecs
+        )
+        guard next != caps.activeCodec else { return }
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.updateVideoSettings(codec: next)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func toggleVideoRecording() async {
+        guard captureMode == .video, !isSwitchingCamera else { return }
+        errorBanner = nil
+
+        if isRecordingVideo {
+            stopRecordingTimer()
+            isRecordingVideo = false
+            do {
+                let payload = try await sessionActor.stopVideoRecording()
+                _ = try await libraryService.saveRecordedVideo(payload)
+                await refreshLatestThumbnail()
+            } catch {
+                errorBanner = error.localizedDescription
+            }
+        } else {
+            do {
+                try await sessionActor.startVideoRecording()
+                isRecordingVideo = true
+                startRecordingTimer()
+            } catch {
+                isRecordingVideo = false
+                errorBanner = error.localizedDescription
+            }
+        }
+    }
+
+    private func startRecordingTimer() {
+        stopRecordingTimer()
+        recordingElapsedSeconds = 0
+        recordingTimerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                self?.recordingElapsedSeconds += 1
+            }
+        }
+    }
+
+    private func stopRecordingTimer() {
+        recordingTimerTask?.cancel()
+        recordingTimerTask = nil
+        recordingElapsedSeconds = 0
+    }
+
     public func toggleCamera() async {
-        guard !isSwitchingCamera, !isCapturing else { return }
+        guard !isSwitchingCamera, !isCapturing, !isRecordingVideo else { return }
         cancelCountdown()
         isSwitchingCamera = true
         errorBanner = nil
@@ -195,7 +351,7 @@ public final class CameraViewModel {
     }
 
     public func selectLens(_ lens: LensDescriptor) async {
-        guard !isSwitchingCamera, !isCapturing else { return }
+        guard !isSwitchingCamera, !isCapturing, !isRecordingVideo else { return }
         cancelCountdown()
         isSwitchingCamera = true
         errorBanner = nil
@@ -213,6 +369,24 @@ public final class CameraViewModel {
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    // MARK: - Front-Camera Actions (Batch 4.6)
+
+    public func toggleCenterStage() async {
+        guard isFrontCameraActive, supportsCenterStage, !isSwitchingCamera else { return }
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.setCenterStageEnabled(!isCenterStageEnabled)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func toggleMirrorFrontPhotos() async {
+        guard isFrontCameraActive, !isSwitchingCamera else { return }
+        errorBanner = nil
+        capabilities = await sessionActor.setMirrorFrontPhotos(!isMirrorFrontPhotosEnabled)
     }
 
     // MARK: - Quick Capture Options (Batch 4.5)
@@ -409,9 +583,14 @@ public final class CameraViewModel {
         }
     }
 
-    // MARK: - Shutter Capture (Immediate or Timed)
+    // MARK: - Shutter Capture (Photo Immediate/Timed or Video Record/Stop)
 
     public func triggerShutter() {
+        if captureMode == .video {
+            Task { await toggleVideoRecording() }
+            return
+        }
+
         if isCountingDown {
             cancelCountdown()
             return

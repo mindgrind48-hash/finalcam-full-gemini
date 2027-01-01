@@ -4,7 +4,7 @@ import Foundation
 import SharedCore
 import UIKit
 
-/// Lightweight Sendable descriptor for a photo stored in the user's Photo Library.
+/// Lightweight Sendable descriptor for a photo or video stored in the user's Photo Library.
 public struct GalleryAssetItem: Identifiable, Sendable, Equatable {
     public let id: String
     public let creationDate: Date
@@ -55,7 +55,43 @@ public actor PhotoLibraryService {
         return createdLocalID
     }
 
-    /// Fetches the most recent photos from the FinalCam album (falling back to recent library photos).
+    /// Saves a recorded video clip into PhotoKit, links it to the FinalCam album, and removes the temporary file.
+    public func saveRecordedVideo(_ payload: RecordedVideoPayload) async throws -> String {
+        defer {
+            try? FileManager.default.removeItem(at: payload.fileURL)
+        }
+
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            throw CameraError.photoLibraryPermissionDenied
+        }
+
+        let album = try await ensureFinalCamAlbum()
+        let idBox = LockedValueBox<String>("")
+        let fileURL = payload.fileURL
+
+        try await PHPhotoLibrary.shared().performChanges {
+            let creationRequest = PHAssetCreationRequest.forAsset()
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = "FinalCam_\(Int(payload.recordedAt.timeIntervalSince1970)).mov"
+            options.shouldMoveFile = false
+            creationRequest.addResource(with: .video, fileURL: fileURL, options: options)
+
+            if let placeholder = creationRequest.placeholderForCreatedAsset {
+                idBox.set(placeholder.localIdentifier)
+                if let album,
+                   let albumChangeRequest = PHAssetCollectionChangeRequest(for: album) {
+                    albumChangeRequest.addAssets([placeholder] as NSFastEnumeration)
+                }
+            }
+        }
+
+        let createdLocalID = idBox.get()
+        AppLogger.gallery.info("Saved video asset \(createdLocalID, privacy: .public)")
+        return createdLocalID
+    }
+
+    /// Fetches the most recent photos and videos from the FinalCam album (falling back to recent library media).
     public func fetchRecentAssets(limit: Int = 60) -> [GalleryAssetItem] {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else { return [] }
@@ -63,13 +99,17 @@ public actor PhotoLibraryService {
         let fetchOptions = PHFetchOptions()
         fetchOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         fetchOptions.fetchLimit = limit
-        fetchOptions.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        fetchOptions.predicate = NSPredicate(
+            format: "mediaType == %d OR mediaType == %d",
+            PHAssetMediaType.image.rawValue,
+            PHAssetMediaType.video.rawValue
+        )
 
         let result: PHFetchResult<PHAsset>
         if let album = findFinalCamAlbum() {
             result = PHAsset.fetchAssets(in: album, options: fetchOptions)
         } else {
-            result = PHAsset.fetchAssets(with: .image, options: fetchOptions)
+            result = PHAsset.fetchAssets(with: fetchOptions)
         }
 
         var items: [GalleryAssetItem] = []
