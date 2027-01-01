@@ -109,8 +109,15 @@ All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model
 
 - **Phase 10 — Custom Metal Shaders & Advanced HDR Lab**
   - **Batch 10.1 (Metal Foundation) [COMPLETED — Build 12, awaiting CI]:** `FoundationKernels.metal`, `MetalProcessingArchitecture.swift`, `MetalShaderRegistry.swift`, `MetalResourcePool.swift`, `MetalComputeEngine.swift`, `MetalFoundationTests.swift`.
-  - **Batch 10.2–10.6 [PENDING CI GREEN]:** Bayer RAW Processing (`Demosaic.metal`), Multi-Frame Super Resolution, Advanced HDR Fusion, Professional Tone Mapping, HDR Gain Maps + AI Routing + Capture-First Merge-Later Vault.
-- **Phase 11 — Hardware Depth & Optical Bokeh [PENDING]**
+  - **Batch 10.2 (Bayer RAW Processing) [COMPLETED — Build 13, awaiting CI]:** `Demosaic.metal`, `BayerRAWModels.swift`, `BayerDNGReader.swift`, `BayerDemosaicEngine.swift`, `BayerRAWTests.swift`, updated `MetalShaderRegistry.swift`.
+  - **Batch 10.3 (Multi-Frame Super Resolution) [COMPLETED — Build 14, awaiting CI]:** `MFSRKernels.metal`, `MFSRModels.swift`, `MFSRAlignmentEngine.swift`, `WronskiMFSREngine.swift`, `MFSRTests.swift`, updated `MetalShaderRegistry.swift`.
+  - **Batch 10.4 (Advanced HDR Fusion) [COMPLETED — Build 15, awaiting CI]:** `AdvancedHDRKernels.metal`, `AdvancedHDRModels.swift`, `AdvancedHDRAlignment.swift`, `TwoStageHDRFusionEngine.swift`, `AdvancedHDRTests.swift`, updated `MetalShaderRegistry.swift`.
+  - **Batch 10.5 (Professional Tone Mapping) [COMPLETED — Build 16, awaiting CI]:** `ToneMappingKernels.metal`, `ToneMappingModels.swift`, `ToneMappingEngine.swift`, `ToneMappingTests.swift`, updated `MetalShaderRegistry.swift`.
+  - **Batch 10.6 (HDR Gain Maps, AI Routing & Vault) [COMPLETED — Build 17, awaiting CI]:** `ISO21496GainMapExporter.swift`, `AISceneRouter.swift`, `CaptureVaultModels.swift`, `CaptureFirstVaultStore.swift`, `HDRVaultAndRoutingTests.swift`.
+- **Phase 11 — Hardware Depth & Optical Bokeh**
+  - **Batch 11.1 (Native Depth Capture) [COMPLETED — Build 18, awaiting CI]:** `DepthCaptureCapabilities.swift`, `DepthCaptureExtractor.swift`, `DepthSidecarStore.swift`, `NativeDepthCaptureTests.swift`.
+  - **Batch 11.2 (Depth Processing) [COMPLETED — Build 19, awaiting CI]:** `DepthRefinementKernels.metal`, `JointBilateralDepthRefiner.swift`, `DepthRefocusEngine.swift`, updated `MetalShaderRegistry.swift` & `ImageEditRecipe.swift`, `DepthProcessingTests.swift`.
+  - **Batch 11.3 [PENDING]:** Eight Optical Bokeh Profiles (physically configurable PSF kernels).
 - **Phase 12 — Professional Skin Smoothing [PENDING]**
 - **Phase 13 — On-Demand AI Model Downloads & Core ML [PENDING]**
 - **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [PENDING]**

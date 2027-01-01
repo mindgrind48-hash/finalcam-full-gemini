@@ -8,10 +8,20 @@ private final class MetalFrameworkBundleLocator {}
 public enum MetalKernelName: String, CaseIterable, Sendable {
     case linearGainAndClamp = "finalcam_linear_gain_and_clamp"
     case luminanceHistogram64 = "finalcam_luminance_histogram_64"
+    case demosaicBayer = "finalcam_demosaic_bayer"
+    case quadBayerMerge = "finalcam_quad_bayer_merge"
+    case mfsrAccumulateTile = "finalcam_mfsr_accumulate_tile"
+    case mfsrNormalizeTile = "finalcam_mfsr_normalize_tile"
+    case hdrStage1Radiance = "finalcam_hdr_stage1_radiance"
+    case hdrStage2DetailRefine = "finalcam_hdr_stage2_detail_refine"
+    case tonemapHDR = "finalcam_tonemap_hdr"
+    case lanczos2Resample = "finalcam_lanczos2_resample"
+    case richardsonLucyStep = "finalcam_richardson_lucy_step"
+    case jointBilateralDepth = "finalcam_joint_bilateral_depth"
 }
 
 /// Manages Metal shader library loading, runtime source compilation, and compute pipeline caching.
-/// Owned internally by `MetalComputeEngine` (actor-isolated) so Metal objects never cross concurrency domains.
+/// Owned internally by compute actors so Metal objects never cross concurrency domains.
 final class MetalShaderRegistry {
     private let device: MTLDevice
     private var defaultLibrary: MTLLibrary?
@@ -24,7 +34,6 @@ final class MetalShaderRegistry {
         loadFrameworkLibrary()
     }
 
-    /// Loads `default.metallib` from `ImageProcessing.framework`, falling back to `device.makeDefaultLibrary()`.
     private func loadFrameworkLibrary() {
         let frameworkBundle = Bundle(for: MetalFrameworkBundleLocator.self)
         do {
@@ -41,7 +50,6 @@ final class MetalShaderRegistry {
         }
     }
 
-    /// Registers a runtime-compiled MSL source library under a unique namespace key.
     func registerSourceLibrary(key: String, source: String) throws {
         let options = MTLCompileOptions()
         options.fastMathEnabled = true
@@ -53,7 +61,6 @@ final class MetalShaderRegistry {
         }
     }
 
-    /// Returns a cached or freshly created `MTLComputePipelineState` for a registered kernel function.
     func pipelineState(for functionName: String) throws -> MTLComputePipelineState {
         if let cached = pipelineCache[functionName] {
             return cached
@@ -82,17 +89,14 @@ final class MetalShaderRegistry {
         }
     }
 
-    /// Returns all currently cached compute pipeline function names.
     var cachedPipelineNames: [String] {
         Array(pipelineCache.keys).sorted()
     }
 
-    /// Indicates whether the compiled `ImageProcessing.framework` Metal library loaded successfully.
     var hasLoadedDefaultLibrary: Bool {
         defaultLibrary != nil
     }
 
-    /// Clears cached pipeline states and dynamic libraries under memory pressure.
     func clearCache() {
         pipelineCache.removeAll()
         dynamicLibraries.removeAll()

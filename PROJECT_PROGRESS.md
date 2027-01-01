@@ -1,7 +1,7 @@
 # FinalCam — Project Progress
 
 **Last Updated:** 2027-01-01  
-**Release Version:** `1.0.0` (Build `12`)  
+**Release Version:** `1.0.0` (Build `19`)  
 **Active Repository:** `https://github.com/mindgrind48-hash/finalcam-full-gemini`  
 **Bundle Identifier:** `com.mindgrind.freshcam`  
 **CI Runner & Toolchain:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (`Xcode 27.3`, `iPhoneOS27.3.sdk`, `xcode-27.3-metal.tar.zst`) + `XcodeGen 2.48.0`
@@ -10,28 +10,27 @@
 
 ## Completed Foundation & Master Roadmap Batches
 
-- **Phases 1–9 (Clean-Room Camera, Formats, Core Image, HDR/Night, Portrait, Model Lab) + Existing Non-Destructive Gallery/Editor:** COMPLETED & preserved intact.
-- **Prior CI Blocker Resolution (Verified Locally, Pending Push):**
-  - Phase 9 hygiene blocker (`ModelManifest.swift`, `ModelLabTests.swift`): RESOLVED (`hygiene-audit` passed in CI Run #14).
-  - `ExposureController.swift` compiler failure: RESOLVED (Release iOS build `** BUILD SUCCEEDED **` in CI Run #14).
-  - CI Run #14 simulator `build-for-testing` fixes (`CameraVideoTests.swift:17`, `NonDestructiveEditorTests.swift:18`, `ImageProcessingTests.swift`): RESOLVED.
-- **Master Roadmap Phase 10 — Batch 10.1 (Metal Foundation — COMPLETED):**
-  1. **Custom Metal Processing Architecture:** Added `Sources/ImageProcessing/Metal/MetalProcessingArchitecture.swift` (`MetalGPUFamilyTier`, `MetalCapabilities.detect(from:)`, `MetalExecutionPath`, `MetalProcessingError`, `LinearGainParameters`, `LinearGainPassResult`, `LuminanceHistogramResult`, `MetalResourcePoolStats`).
-  2. **Metal Shader Compilation & Resource Registration:** Added `Sources/ImageProcessing/Metal/Shaders/FoundationKernels.metal` (`finalcam_linear_gain_and_clamp`, `finalcam_luminance_histogram_64`) and `Sources/ImageProcessing/Metal/MetalShaderRegistry.swift` (framework-bundle `default.metallib` loader, dynamic MSL source compilation, and compute pipeline caching).
-  3. **Reusable GPU Buffer & Texture Management:** Added `Sources/ImageProcessing/Metal/MetalResourcePool.swift` (Jetsam-safe bounded pool for `MTLTexture` and 256-byte-aligned `MTLBuffer` reuse with hit/miss telemetry and `purgeAll()`).
-  4. **Safe Compute-Pipeline Initialization & Capability Detection:** Added `Sources/ImageProcessing/Metal/MetalComputeEngine.swift` (Swift 6 actor with runtime GPU capability detection, non-uniform threadgroup dispatch, thermal `.critical` & `Task` cancellation guards, and honest GPU vs. deterministic CPU fallback).
-  5. **CPU/Core Image Fallback & GPU Execution Tests:** Added `Tests/FinalCamTests/MetalFoundationTests.swift` verifying capability detection, GPU/CPU ±1 LSB parity, texture pool cache-hit reuse & purge, 64-bin luminance histogram totals, and thermal/dimension error handling.
+- **Phases 1–9 + Existing Non-Destructive Gallery/Editor:** COMPLETED & preserved intact.
+- **Master Roadmap Phase 10 — Custom Metal Shaders & Advanced HDR Lab (Batches 10.1–10.6, Builds `12`–`17`):** COMPLETED.
+- **Master Roadmap Phase 11 — Hardware Depth & Optical Bokeh:**
+  - **Batch 11.1 (Native Depth Capture — Build `18`, COMPLETED):** `DepthCaptureCapabilities.swift`, `DepthCaptureExtractor.swift`, `DepthSidecarStore.swift`, `NativeDepthCaptureTests.swift`.
+  - **Batch 11.2 (Depth Processing — Build `19`, COMPLETED):**
+    1. **Joint-Bilateral Depth Refinement (`Sources/ImageProcessing/Metal/Shaders/DepthRefinementKernels.metal`, `Sources/ImageProcessing/Depth/JointBilateralDepthRefiner.swift`, `Sources/ImageProcessing/Metal/MetalShaderRegistry.swift`):** Registers and executes `finalcam_joint_bilateral_depth` on Metal GPU with full CPU parity fallback, combining spatial Gaussian weights, color-guide range weights, and subject-matte affinity weights to smooth noisy depth maps while preserving sharp color/depth discontinuities.
+    2. **Edge-Aware Subject Boundary Preservation (`JointBilateralDepthRefiner.swift`, `DepthRefinementKernels.metal`):** Incorporates `AVPortraitEffectsMatte` (and optional semantic matte) affinity gating across subject boundaries so foreground/background depth bleeding is suppressed.
+    3. **Tap-to-Refocus Engine (`Sources/ImageProcessing/Depth/DepthRefocusEngine.swift`):** Samples a robust 3×3 median depth/disparity neighborhood around normalized tap coordinates and computes per-pixel signed Circle-of-Confusion (CoC) fields from aperture `f`-number, focal plane depth, and focus transition width.
+    4. **Non-Destructive Editor Integration (`Sources/ImageProcessing/ImageEditRecipe.swift`, `DepthRefocusEngine.swift`):** Extends `ImageEditRecipe` with backwards-compatible `depthRefocus: DepthRefocusEditParameters?` (preserving existing Codable recipes) and bridges `DepthSidecarBundle` into non-destructive refocus evaluation.
+    5. **Depth Accuracy, Boundary Quality & Unsupported-Camera Fallback Tests (`Tests/FinalCamTests/DepthProcessingTests.swift`):** Verifies noise reduction vs. edge preservation, subject-matte anti-bleeding, tap-to-refocus CoC accuracy, `ImageEditRecipe` Codable backwards compatibility, and explicit `.depthUnavailable` fallback when hardware depth is absent.
 
 ---
 
 ## Current Build & Test Status
 
 - **CI Run #14 (Xcode 27.3, Release iOS App):** **PASSED (`** BUILD SUCCEEDED **`)** for all 5 production targets.
-- **Phase 10 Batch 10.1 (Build `12`) Local Verification:** Passed exact CI `hygiene-audit`, 0 missing explicit-module imports, 0 delimiter errors, 0 placeholder tokens across all 60 Swift files + 1 Metal shader file (17 unit-test suites).
-- **GitHub Actions CI for Build `12`:** Pending user push to `mindgrind48-hash/finalcam-full-gemini` (`main`). Do NOT start Batch 10.2 until GitHub Actions confirms green on `main`.
+- **Phase 11 Batch 11.2 (Build `19`) Local Verification:** Passed exact CI `hygiene-audit`, MSL compliance check, 0 missing explicit-module `CoreGraphics`/`CoreVideo` imports, 0 delimiter errors, 0 placeholder tokens across all 88 Swift files + 6 Metal shader files (24 unit-test suites).
+- **GitHub Actions CI for Builds `12`–`19`:** Pending user push to `mindgrind48-hash/finalcam-full-gemini` (`main`).
 
 ---
 
 ## Known Errors / Blockers
 
-- Awaiting GitHub Actions CI run confirmation on `main` for Build `12` (includes both the CI Run #14 test-suite fixes and Phase 10 Batch 10.1 Metal Foundation).
+- Awaiting GitHub Actions CI run confirmation on `main` for Build `19`.
