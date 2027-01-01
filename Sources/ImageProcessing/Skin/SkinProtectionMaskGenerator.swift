@@ -95,7 +95,6 @@ public struct SkinProtectionMaskGenerator: Sendable {
 
         var mask = [Float](repeating: 1.0, count: pixelCount)
         let fW = Float(width)
-        let fH = Float(height)
 
         var usedLandmarks = false
         for face in faces {

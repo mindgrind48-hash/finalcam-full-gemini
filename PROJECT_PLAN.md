@@ -121,7 +121,7 @@ All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model
 - **Phase 12 — Professional Skin Smoothing**
   - **Batch 12.1 (Three-Band Guided Filtering) [COMPLETED — Build 21, awaiting CI]:** `SkinTexture.metal`, `SkinGuidedFilterModels.swift`, `ThreeBandSkinFilterEngine.swift`, updated `MetalShaderRegistry.swift`, `SkinGuidedFilterTests.swift`.
   - **Batch 12.2 (Facial Landmark Protection) [COMPLETED — Build 22, awaiting CI]:** `FacialLandmarkDetector.swift`, `SkinProtectionMaskGenerator.swift`, `SkinRednessReducer.swift`, `FacialLandmarkProtectionTests.swift`.
-  - **Batch 12.3 [PENDING]:** Skin Processing Integration (Editor controls, comparison, 48 MP parity & thermal/memory tests).
+  - **Batch 12.3 (Skin Processing Integration) [COMPLETED — Build 23, awaiting CI]:** `SkinProcessingPipeline.swift`, `SkinSmoothingControlsView.swift`, updated `ImageEditRecipe.swift`, `SkinIntegrationRegressionTests.swift`.
 - **Phase 13 — On-Demand AI Model Downloads & Core ML [PENDING]**
 - **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [PENDING]**
 - **Phase 15 — Pro Viewfinder & Hardware Camera Controls [PENDING]**

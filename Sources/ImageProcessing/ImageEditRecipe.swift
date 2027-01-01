@@ -16,6 +16,7 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
     public var skinSmoothing: Double        // 0.0 ... 1.0
     public var textureProtection: Double    // 0.0 ... 1.0 (higher preserves pores and fine hair detail)
     public var depthRefocus: DepthRefocusEditParameters?
+    public var skinProcessing: SkinSmoothingEditParameters?
 
     public static let identity = ImageEditRecipe()
 
@@ -32,7 +33,8 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
         filmGrain: Double = 0.0,
         skinSmoothing: Double = 0.0,
         textureProtection: Double = 0.75,
-        depthRefocus: DepthRefocusEditParameters? = nil
+        depthRefocus: DepthRefocusEditParameters? = nil,
+        skinProcessing: SkinSmoothingEditParameters? = nil
     ) {
         self.exposureEV = Self.clamp(exposureEV, -2.0, 2.0, fallback: 0.0)
         self.highlights = Self.clamp(highlights, -1.0, 1.0, fallback: 0.0)
@@ -47,6 +49,7 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
         self.skinSmoothing = Self.clamp(skinSmoothing, 0.0, 1.0, fallback: 0.0)
         self.textureProtection = Self.clamp(textureProtection, 0.0, 1.0, fallback: 0.75)
         self.depthRefocus = depthRefocus
+        self.skinProcessing = skinProcessing
     }
 
     /// Returns `true` when all active adjustment parameters are at neutral identity values.
@@ -63,6 +66,7 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
         && filmGrain < 0.001
         && skinSmoothing < 0.001
         && (depthRefocus == nil || depthRefocus?.isEnabled == false)
+        && (skinProcessing == nil || skinProcessing?.isEffectivelyActive == false)
     }
 
     /// Returns a copy with every field strictly clamped to its safe operating range.
@@ -80,7 +84,8 @@ public struct ImageEditRecipe: Sendable, Equatable, Codable, Hashable {
             filmGrain: filmGrain,
             skinSmoothing: skinSmoothing,
             textureProtection: textureProtection,
-            depthRefocus: depthRefocus
+            depthRefocus: depthRefocus,
+            skinProcessing: skinProcessing
         )
     }
 

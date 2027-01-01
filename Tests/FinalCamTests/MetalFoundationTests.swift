@@ -3,9 +3,9 @@ import ImageProcessing
 import XCTest
 
 final class MetalFoundationTests: XCTestCase {
-    func testCapabilityDetectionReportsHonestUnavailableInForcedFallbackMode() {
+    func testCapabilityDetectionReportsHonestUnavailableInForcedFallbackMode() async {
         let fallbackEngine = MetalComputeEngine(forceCPUFallback: true)
-        let caps = fallbackEngine.capabilities
+        let caps = await fallbackEngine.capabilities
         XCTAssertFalse(caps.isHardwareGPUAvailable)
         XCTAssertEqual(caps.gpuFamilyTier, .unavailable)
         XCTAssertEqual(caps.maxThreadsPerThreadgroupWidth, 0)

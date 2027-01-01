@@ -1,10 +1,11 @@
+FinalCam Release 1.0.0 (Build 24) - File Manifest
+Total tracked files: 125
+
 .github/workflows/ios-ci.yml
 .gitignore
 LICENSE
-MANIFEST.txt
 PROJECT_PLAN.md
 PROJECT_PROGRESS.md
-SHA256SUMS.txt
 Sources/CameraEngine/CameraCapabilities.swift
 Sources/CameraEngine/CameraDiscoveryService.swift
 Sources/CameraEngine/CameraSessionActor.swift
@@ -27,6 +28,7 @@ Sources/FinalCam/Gallery/BasicGalleryView.swift
 Sources/FinalCam/Gallery/BokehProfileSelectorView.swift
 Sources/FinalCam/Gallery/PhotoEditorView.swift
 Sources/FinalCam/Gallery/PhotoLibraryService.swift
+Sources/FinalCam/Gallery/SkinSmoothingControlsView.swift
 Sources/FinalCam/Permissions/PermissionGateView.swift
 Sources/FinalCam/Permissions/PermissionManager.swift
 Sources/FinalCam/Resources/Info.plist
@@ -72,6 +74,7 @@ Sources/ImageProcessing/RAW/BayerDemosaicEngine.swift
 Sources/ImageProcessing/RAW/BayerRAWModels.swift
 Sources/ImageProcessing/Skin/FacialLandmarkDetector.swift
 Sources/ImageProcessing/Skin/SkinGuidedFilterModels.swift
+Sources/ImageProcessing/Skin/SkinProcessingPipeline.swift
 Sources/ImageProcessing/Skin/SkinProtectionMaskGenerator.swift
 Sources/ImageProcessing/Skin/SkinRednessReducer.swift
 Sources/ImageProcessing/Skin/ThreeBandSkinFilterEngine.swift
@@ -113,6 +116,7 @@ Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift
 Tests/FinalCamTests/SharedCoreTests.swift
 Tests/FinalCamTests/SkinGuidedFilterTests.swift
+Tests/FinalCamTests/SkinIntegrationRegressionTests.swift
 Tests/FinalCamTests/ToneMappingTests.swift
 docs/ARCHITECTURE.md
 docs/DATA_MODELS.md

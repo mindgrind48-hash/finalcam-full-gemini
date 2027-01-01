@@ -56,7 +56,7 @@ final class MetalShaderRegistry {
 
     func registerSourceLibrary(key: String, source: String) throws {
         let options = MTLCompileOptions()
-        options.fastMathEnabled = true
+        options.mathMode = .fast
         do {
             let compiled = try device.makeLibrary(source: source, options: options)
             dynamicLibraries[key] = compiled

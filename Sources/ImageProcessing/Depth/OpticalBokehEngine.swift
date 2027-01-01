@@ -83,7 +83,7 @@ public actor OpticalBokehEngine {
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         self.device = device
-        self.capabilities = MetalCapabilities.detect(device: device)
+        self.capabilities = MetalCapabilities.detect(from: device)
         if let device {
             self.commandQueue = device.makeCommandQueue()
             self.shaderRegistry = MetalShaderRegistry(device: device)
@@ -114,7 +114,7 @@ public actor OpticalBokehEngine {
                 width: width,
                 height: height,
                 profile: config.psfParameters.profile,
-                executionPath: .cpuFallback,
+                executionPath: .coreImageCPUFallback(reason: "Invalid dimensions or input buffer length"),
                 measuredMilliseconds: elapsed
             )
         }
@@ -151,7 +151,7 @@ public actor OpticalBokehEngine {
             width: width,
             height: height,
             profile: config.psfParameters.profile,
-            executionPath: .cpuFallback,
+            executionPath: .coreImageCPUFallback(reason: preferGPU ? "Metal GPU pipeline unavailable; executed on CPU fallback" : "CPU fallback requested"),
             measuredMilliseconds: elapsed
         )
     }

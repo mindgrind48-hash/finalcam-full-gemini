@@ -216,7 +216,7 @@ public struct OpticalBokehPSFGenerator: Sendable {
         parameters: OpticalBokehPSFParameters
     ) -> Float {
         var pu = u
-        var pv = v
+        let pv = v
 
         // 1. Anamorphic vertical oval squeeze (Cinematic Oval & Cine-Flare Anamorphic)
         if parameters.anamorphicSqueeze > 1.001 {

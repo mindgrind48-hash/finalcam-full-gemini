@@ -32,7 +32,7 @@ public actor ThreeBandSkinFilterEngine {
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         self.device = device
-        self.capabilities = MetalCapabilities.detect(device: device)
+        self.capabilities = MetalCapabilities.detect(from: device)
         if let device {
             self.commandQueue = device.makeCommandQueue()
             self.shaderRegistry = MetalShaderRegistry(device: device)
@@ -61,7 +61,7 @@ public actor ThreeBandSkinFilterEngine {
                 width: width,
                 height: height,
                 resolvedProfile: profile,
-                executionPath: .cpuFallback
+                executionPath: .coreImageCPUFallback(reason: "Invalid dimensions or RGBA buffer length")
             )
         }
 
@@ -102,7 +102,7 @@ public actor ThreeBandSkinFilterEngine {
             }
         }
 
-        let combinedPath: MetalExecutionPath = (finePath == .metalGPU && coarsePath == .metalGPU) ? .metalGPU : .cpuFallback
+        let combinedPath: MetalExecutionPath = (finePath == .metalGPU && coarsePath == .metalGPU) ? .metalGPU : .coreImageCPUFallback(reason: "Guided filter ran on CPU fallback")
         return SkinThreeBandDecomposition(
             baseBand: baseBand,
             blemishBand: blemishBand,
@@ -134,7 +134,7 @@ public actor ThreeBandSkinFilterEngine {
                 width: width,
                 height: height,
                 resolvedProfile: profile,
-                executionPath: .cpuFallback,
+                executionPath: .coreImageCPUFallback(reason: "Invalid dimensions or RGBA buffer length"),
                 measuredMilliseconds: elapsedMilliseconds(since: startClock)
             )
         }
@@ -197,7 +197,7 @@ public actor ThreeBandSkinFilterEngine {
             width: width,
             height: height,
             resolvedProfile: profile,
-            executionPath: .cpuFallback,
+            executionPath: .coreImageCPUFallback(reason: preferGPU ? "Metal GPU pipeline unavailable; executed on CPU fallback" : "CPU fallback requested"),
             measuredMilliseconds: elapsedMilliseconds(since: startClock)
         )
     }
@@ -241,7 +241,7 @@ public actor ThreeBandSkinFilterEngine {
             radius: subsampledRadius,
             epsilon: epsilon
         )
-        return (cpuFiltered, .cpuFallback)
+        return (cpuFiltered, .coreImageCPUFallback(reason: preferGPU ? "Metal GPU pipeline unavailable; executed on CPU fallback" : "CPU fallback requested"))
     }
 
     private func tryFastGuidedFilterOnGPU(
