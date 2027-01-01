@@ -100,3 +100,19 @@
 - **Batch 11.1 [COMPLETED]:** Completed final Swift 6 strict-concurrency & explicit-module import audit across all 56 Swift files (fixed deprecated `onLongPressGesture(pressing:)` in `PhotoEditorView.swift`, added direct `import CoreGraphics` in all remaining SwiftUI views), updated `THIRD_PARTY_NOTICES.md` and `docs/TESTING_PLAN.md` for v1.0.0, bumped `project.yml` to `1.0.0` (build `10`). CI Run #14 verified Release iOS App `** BUILD SUCCEEDED **` across all 5 production targets.
 - **Build 11 Test-Only Fix [COMPLETED]:** Fixed CI Run #14 simulator `build-for-testing` error in `CameraVideoTests.swift:17` plus 2 pre-emptively caught test-only issues (`NonDestructiveEditorTests.swift:18` enum case `.filmicNeutral`, `ImageProcessingTests.swift` Swift 6 actor `Sendable` boundary), bumped `CURRENT_PROJECT_VERSION` to `"11"`, regenerated `MANIFEST.txt` & `SHA256SUMS.txt`, and packaged `FinalCam_Phase11_Release_v1_0_0_Build11.zip`.
 - **Acceptance Criteria:** Green GitHub Actions Release + Simulator `build-for-testing` report (pending CI Run #15), zero unresolved P0/P1 defects, complete audited release package.
+
+---
+
+## Master Computational Photography Roadmap (Phases 10–16)
+
+All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model Lab, and Gallery/Editor modules are preserved intact. Master roadmap batches execute strictly one 5-task batch at a time with verified GitHub Actions green builds between batches:
+
+- **Phase 10 — Custom Metal Shaders & Advanced HDR Lab**
+  - **Batch 10.1 (Metal Foundation) [COMPLETED — Build 12, awaiting CI]:** `FoundationKernels.metal`, `MetalProcessingArchitecture.swift`, `MetalShaderRegistry.swift`, `MetalResourcePool.swift`, `MetalComputeEngine.swift`, `MetalFoundationTests.swift`.
+  - **Batch 10.2–10.6 [PENDING CI GREEN]:** Bayer RAW Processing (`Demosaic.metal`), Multi-Frame Super Resolution, Advanced HDR Fusion, Professional Tone Mapping, HDR Gain Maps + AI Routing + Capture-First Merge-Later Vault.
+- **Phase 11 — Hardware Depth & Optical Bokeh [PENDING]**
+- **Phase 12 — Professional Skin Smoothing [PENDING]**
+- **Phase 13 — On-Demand AI Model Downloads & Core ML [PENDING]**
+- **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [PENDING]**
+- **Phase 15 — Pro Viewfinder & Hardware Camera Controls [PENDING]**
+- **Phase 16 — Advanced Editor, Settings & Diagnostics [PENDING]**

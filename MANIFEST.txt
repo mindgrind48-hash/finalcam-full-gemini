@@ -33,6 +33,11 @@ Sources/ImageProcessing/EditHistoryStore.swift
 Sources/ImageProcessing/ExposureFusionEngine.swift
 Sources/ImageProcessing/HDRNightModels.swift
 Sources/ImageProcessing/ImageEditRecipe.swift
+Sources/ImageProcessing/Metal/MetalComputeEngine.swift
+Sources/ImageProcessing/Metal/MetalProcessingArchitecture.swift
+Sources/ImageProcessing/Metal/MetalResourcePool.swift
+Sources/ImageProcessing/Metal/MetalShaderRegistry.swift
+Sources/ImageProcessing/Metal/Shaders/FoundationKernels.metal
 Sources/ImageProcessing/MultiFrameAlignmentEngine.swift
 Sources/ImageProcessing/PortraitBokehRenderer.swift
 Sources/ImageProcessing/PortraitModels.swift
@@ -55,6 +60,7 @@ Tests/FinalCamTests/CameraVideoTests.swift
 Tests/FinalCamTests/CameraZoomTests.swift
 Tests/FinalCamTests/HDRNightTests.swift
 Tests/FinalCamTests/ImageProcessingTests.swift
+Tests/FinalCamTests/MetalFoundationTests.swift
 Tests/FinalCamTests/ModelLabTests.swift
 Tests/FinalCamTests/NonDestructiveEditorTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
