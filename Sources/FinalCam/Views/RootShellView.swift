@@ -391,7 +391,22 @@ public struct RootShellView: View {
     }
 
     private var quickOptionsToolbar: some View {
-        HStack(spacing: 8) {
+        let formatCaps = cameraViewModel.photoFormatCapabilities
+        return HStack(spacing: 6) {
+            // Photo output format selector (HEIF / JPEG / RAW / ProRAW)
+            Button {
+                Task { await cameraViewModel.cyclePhotoFormat() }
+            } label: {
+                Text(formatCaps.activeFormat.displayLabel)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(formatCaps.activeFormat.isRawContainer ? .yellow : .white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .disabled(formatCaps.supportedFormats.count <= 1 || cameraViewModel.isCapturing)
+            .accessibilityLabel("Photo Format \(formatCaps.activeFormat.displayLabel)")
+
             Button {
                 cameraViewModel.cycleFlash()
             } label: {
@@ -405,7 +420,7 @@ public struct RootShellView: View {
                     ? .white.opacity(0.45)
                     : (cameraViewModel.flashPreference == .off ? .white : .yellow)
                 )
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(.black.opacity(0.5), in: Capsule())
             }
@@ -421,7 +436,7 @@ public struct RootShellView: View {
                 }
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .foregroundStyle(cameraViewModel.timerOption == .off ? .white : .yellow)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(.black.opacity(0.5), in: Capsule())
             }
@@ -433,7 +448,7 @@ public struct RootShellView: View {
                 Text(cameraViewModel.aspectRatio.displayLabel)
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(cameraViewModel.aspectRatio == .fourByThree ? .white : .yellow)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(.black.opacity(0.5), in: Capsule())
             }
@@ -442,13 +457,13 @@ public struct RootShellView: View {
             Button {
                 cameraViewModel.cycleGridMode()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Image(systemName: "grid")
                     Text(cameraViewModel.gridMode.displayLabel)
                 }
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(cameraViewModel.gridMode == .off ? .white : .yellow)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(.black.opacity(0.5), in: Capsule())
             }

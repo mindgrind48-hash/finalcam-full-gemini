@@ -3,7 +3,7 @@ import CoreMedia
 import Foundation
 
 /// Pure-logic + AVFoundation discovery service that dynamically queries hardware lenses,
-/// zoom presets, exposure/WB limits, front-camera features, and video recording capabilities.
+/// zoom presets, exposure/WB limits, front-camera features, video recording, and photo format capabilities.
 public enum CameraDiscoveryService {
     /// Discovers all available virtual and physical camera devices for a given position.
     public static func discoverDevices(for position: CameraPosition) -> [AVCaptureDevice] {
@@ -61,6 +61,42 @@ public enum CameraDiscoveryService {
             physicalApertureFNumber: device.lensAperture,
             minZoomFactor: Double(device.minAvailableVideoZoomFactor),
             maxZoomFactor: Double(device.maxAvailableVideoZoomFactor)
+        )
+    }
+
+    /// Discovers runtime-supported still-photo output formats (HEIF, JPEG, Bayer RAW, genuine Apple ProRAW).
+    public static func discoverPhotoFormatCapabilities(
+        photoOutput: AVCapturePhotoOutput,
+        requestedFormat: PhotoFormatOption
+    ) -> PhotoFormatCapabilities {
+        var supported: [PhotoFormatOption] = []
+
+        if photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+            supported.append(.heif)
+        }
+        if photoOutput.availablePhotoCodecTypes.contains(.jpeg) || supported.isEmpty {
+            supported.append(.jpeg)
+        }
+
+        let rawFormats = photoOutput.availableRawPhotoPixelFormatTypes
+        let hasBayerRAW = rawFormats.contains { !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
+        let hasAppleProRAW = photoOutput.isAppleProRAWSupported
+            && photoOutput.isAppleProRAWEnabled
+            && rawFormats.contains { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
+
+        if hasBayerRAW {
+            supported.append(.bayerRAW)
+        }
+        if hasAppleProRAW {
+            supported.append(.appleProRAW)
+        }
+
+        let resolved = supported.contains(requestedFormat) ? requestedFormat : supported[0]
+        return PhotoFormatCapabilities(
+            supportedFormats: supported,
+            activeFormat: resolved,
+            supportsBayerRAW: hasBayerRAW,
+            supportsAppleProRAW: hasAppleProRAW
         )
     }
 
@@ -141,7 +177,8 @@ public enum CameraDiscoveryService {
         supportsFlash: Bool? = nil,
         isMirrorFrontPhotosEnabled: Bool = true,
         captureMode: CaptureMode = .photo,
-        videoCapabilities: VideoCapabilities = VideoCapabilities()
+        videoCapabilities: VideoCapabilities = VideoCapabilities(),
+        photoFormatCapabilities: PhotoFormatCapabilities = PhotoFormatCapabilities()
     ) -> CameraCapabilitiesSnapshot {
         let activeDescriptor = descriptor(for: activeDevice, position: position)
         let availableDescriptors = allDevicesForPosition.map { descriptor(for: $0, position: position) }
@@ -245,7 +282,8 @@ public enum CameraDiscoveryService {
             supportsFlash: supportsFlash ?? (activeDevice.hasFlash && activeDevice.isFlashAvailable),
             frontCapabilities: frontCaps,
             captureMode: captureMode,
-            video: videoCapabilities
+            video: videoCapabilities,
+            photoFormats: photoFormatCapabilities
         )
     }
 

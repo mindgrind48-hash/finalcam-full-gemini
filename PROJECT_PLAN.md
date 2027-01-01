@@ -66,7 +66,7 @@
 - **Batch 4.7 [COMPLETED]:** Video recording (`VideoConfiguration`, `VideoRecordingDelegate`, `AVCaptureMovieFileOutput`, gated microphone audio input, runtime 1080p/4K + 24/30/60fps + HEVC/H.264 discovery, PhotoKit video saving, Photo/Video mode switcher, recording timer HUD, and `CameraVideoTests`).
 - **Acceptance Criteria:** Every visible control is either dynamically supported and functional or explicitly disabled with a clear hardware explanation.
 
-### Phase 5 — Photo Formats & Metadata Verification
+### Phase 5 — Photo Formats [COMPLETED] & Metadata Verification
 - **Batch 5.1:** Format selector & dynamic capability engine for HEIF (8/10-bit Display P3), JPEG, Bayer RAW (DNG), and genuine Apple ProRAW (12-bit linear DNG via `isAppleProRAWSupported` + `isAppleProRAWPixelFormat`).
 - **Batch 5.2:** Simultaneous RAW+HEIF capture, EXIF/MakerNote/TIFF/DNG metadata inspector, and automated format-verification tests confirming real container UTI, pixel format, bit depth, and color space (zero fake RAW labels).
 - **Acceptance Criteria:** Actual output files verified by UTI, dimensions, bit depth, and metadata tags.

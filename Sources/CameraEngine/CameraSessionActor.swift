@@ -4,8 +4,8 @@ import Foundation
 import SharedCore
 
 /// Actor isolating all `AVCaptureSession` configuration, lifecycle, lens selection,
-/// zoom control, focus control, exposure/WB control, front-camera controls, photo capture,
-/// and video recording off the main thread.
+/// zoom control, focus control, exposure/WB control, front-camera controls, photo capture
+/// (HEIF/JPEG/Bayer RAW/ProRAW), and video recording off the main thread.
 public actor CameraSessionActor {
     public nonisolated let session: AVCaptureSession
 
@@ -29,6 +29,7 @@ public actor CameraSessionActor {
     private var currentExposureMode: ExposureModeState = .continuousAuto
     private var currentWhiteBalanceMode: WhiteBalanceModeState = .continuousAuto
     private var mirrorFrontPhotos: Bool = true
+    private var selectedPhotoFormat: PhotoFormatOption = .heif
     private var selectedVideoResolution: VideoResolutionPreset = .uhd4K
     private var selectedVideoFrameRate: VideoFrameRate = .fps30
     private var selectedVideoCodec: VideoCodecOption = .hevc
@@ -69,6 +70,21 @@ public actor CameraSessionActor {
         state = .stopped
         AppLogger.camera.info("Camera session stopped")
         return state
+    }
+
+    /// Selects a runtime-supported still photo output format (HEIF, JPEG, Bayer RAW, or Apple ProRAW).
+    public func setPhotoFormat(_ format: PhotoFormatOption) throws -> CameraCapabilitiesSnapshot? {
+        let photoCaps = CameraDiscoveryService.discoverPhotoFormatCapabilities(
+            photoOutput: photoOutput,
+            requestedFormat: format
+        )
+        guard photoCaps.supportedFormats.contains(format) else {
+            throw CameraError.unsupportedFormat(reason: "\(format.displayLabel) is not supported on the active lens.")
+        }
+        selectedPhotoFormat = format
+        refreshCapabilitiesSnapshot()
+        AppLogger.camera.info("Selected photo format \(format.displayLabel, privacy: .public)")
+        return capabilities
     }
 
     /// Switches between Photo and Video capture modes safely (blocked while actively recording).
@@ -566,7 +582,7 @@ public actor CameraSessionActor {
         return CaptureOrientation.from(rotationAngle: coordinator.videoRotationAngleForHorizonLevelCapture)
     }
 
-    /// Captures a single HEIF (or JPEG fallback) still photo with gravity-based rotation and optional flash.
+    /// Captures a single still photo in the active verified format (HEIF, JPEG, Bayer RAW DNG, or Apple ProRAW DNG).
     public func capturePhoto(flashMode: FlashPreference = .off) async throws -> CapturedPhotoPayload {
         guard isConfigured, session.isRunning else {
             throw CameraError.captureFailed(reason: "Camera session is not running.")
@@ -586,16 +602,7 @@ public actor CameraSessionActor {
             }
         }
 
-        let supportsHEVC = photoOutput.availablePhotoCodecTypes.contains(.hevc)
-        let settings: AVCapturePhotoSettings
-        let fileExt: String
-        if supportsHEVC {
-            settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
-            fileExt = "heic"
-        } else {
-            settings = AVCapturePhotoSettings()
-            fileExt = "jpg"
-        }
+        let (settings, effectiveFormat) = try makePhotoSettings(for: selectedPhotoFormat)
 
         let requestedFlash = flashMode.avFlashMode
         if photoOutput.supportedFlashModes.contains(requestedFlash) {
@@ -610,7 +617,7 @@ public actor CameraSessionActor {
         return try await withCheckedThrowingContinuation { continuation in
             let delegate = PhotoCaptureDelegate(
                 isMirrored: shouldMirror,
-                preferredExtension: fileExt,
+                requestedFormat: effectiveFormat,
                 continuation: continuation
             ) { [weak self] finishedID in
                 Task {
@@ -619,6 +626,37 @@ public actor CameraSessionActor {
             }
             self.inFlightDelegates[uniqueID] = delegate
             self.photoOutput.capturePhoto(with: settings, delegate: delegate)
+        }
+    }
+
+    private func makePhotoSettings(for format: PhotoFormatOption) throws -> (AVCapturePhotoSettings, PhotoFormatOption) {
+        switch format {
+        case .appleProRAW:
+            guard photoOutput.isAppleProRAWSupported,
+                  photoOutput.isAppleProRAWEnabled,
+                  let proRAWPixelFormat = photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                      AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+                  }) else {
+                throw CameraError.unsupportedFormat(reason: "Apple ProRAW is not supported on the active lens.")
+            }
+            return (AVCapturePhotoSettings(rawPixelFormatType: proRAWPixelFormat), .appleProRAW)
+
+        case .bayerRAW:
+            guard let bayerPixelFormat = photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+            }) else {
+                throw CameraError.unsupportedFormat(reason: "Bayer RAW is not supported on the active lens.")
+            }
+            return (AVCapturePhotoSettings(rawPixelFormatType: bayerPixelFormat), .bayerRAW)
+
+        case .heif:
+            if photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+                return (AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc]), .heif)
+            }
+            return (AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg]), .jpeg)
+
+        case .jpeg:
+            return (AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg]), .jpeg)
         }
     }
 
@@ -681,6 +719,12 @@ public actor CameraSessionActor {
         }
         let allDevices = CameraDiscoveryService.discoverDevices(for: currentPosition)
         let outputSupportsFlash = photoOutput.supportedFlashModes.contains(.on) || photoOutput.supportedFlashModes.contains(.auto)
+        let photoCaps = CameraDiscoveryService.discoverPhotoFormatCapabilities(
+            photoOutput: photoOutput,
+            requestedFormat: selectedPhotoFormat
+        )
+        selectedPhotoFormat = photoCaps.activeFormat
+
         let videoCaps = CameraDiscoveryService.discoverVideoCapabilities(
             for: device,
             availableCodecTypes: movieFileOutput.availableVideoCodecTypes,
@@ -703,7 +747,8 @@ public actor CameraSessionActor {
             supportsFlash: outputSupportsFlash && device.hasFlash,
             isMirrorFrontPhotosEnabled: mirrorFrontPhotos,
             captureMode: captureMode,
-            videoCapabilities: videoCaps
+            videoCapabilities: videoCaps,
+            photoFormatCapabilities: photoCaps
         )
 
         let baseExp = baseSnapshot.exposure
@@ -742,7 +787,8 @@ public actor CameraSessionActor {
             supportsFlash: baseSnapshot.supportsFlash,
             frontCapabilities: baseSnapshot.frontCapabilities,
             captureMode: captureMode,
-            video: videoCaps
+            video: videoCaps,
+            photoFormats: photoCaps
         )
     }
 
@@ -836,6 +882,7 @@ public actor CameraSessionActor {
             }) {
                 photoOutput.maxPhotoDimensions = maxDimensions
             }
+            photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
         } else {
             if session.outputs.contains(photoOutput) {
                 session.removeOutput(photoOutput)

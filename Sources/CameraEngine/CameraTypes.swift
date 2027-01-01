@@ -25,17 +25,28 @@ public enum CameraSessionState: Sendable, Equatable {
     case failed(message: String)
 }
 
-/// Basic photo payload returned by `CameraSessionActor.capturePhoto()`.
+/// Captured photo payload returned by `CameraSessionActor.capturePhoto()` with verified container format.
 public struct CapturedPhotoPayload: Sendable {
     public let data: Data
     public let fileExtension: String
     public let isMirrored: Bool
     public let capturedAt: Date
+    public let verifiedFormat: PhotoFormatOption
+    public let isRawPhoto: Bool
 
-    public init(data: Data, fileExtension: String, isMirrored: Bool, capturedAt: Date = Date()) {
+    public init(
+        data: Data,
+        fileExtension: String,
+        isMirrored: Bool,
+        capturedAt: Date = Date(),
+        verifiedFormat: PhotoFormatOption = .heif,
+        isRawPhoto: Bool = false
+    ) {
         self.data = data
         self.fileExtension = fileExtension
         self.isMirrored = isMirrored
         self.capturedAt = capturedAt
+        self.verifiedFormat = verifiedFormat
+        self.isRawPhoto = isRawPhoto
     }
 }

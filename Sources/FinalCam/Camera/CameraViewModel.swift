@@ -36,6 +36,9 @@ public final class CameraViewModel {
     public private(set) var isRecordingVideo: Bool = false
     public private(set) var recordingElapsedSeconds: Int = 0
 
+    // Verified capture format feedback (Batch 5.1)
+    public private(set) var lastVerifiedCaptureFormat: PhotoFormatOption?
+
     private var pinchStartDeviceZoom: Double?
     private var reticleHideTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
@@ -51,6 +54,16 @@ public final class CameraViewModel {
 
     public var supportsFlash: Bool {
         capabilities?.supportsFlash ?? false
+    }
+
+    // MARK: - Photo Format Readouts (Batch 5.1)
+
+    public var photoFormatCapabilities: PhotoFormatCapabilities {
+        capabilities?.photoFormats ?? PhotoFormatCapabilities()
+    }
+
+    public var activePhotoFormat: PhotoFormatOption {
+        photoFormatCapabilities.activeFormat
     }
 
     // MARK: - Video Readouts (Batch 4.7)
@@ -217,6 +230,24 @@ public final class CameraViewModel {
             isRecordingVideo = false
         }
         sessionState = await sessionActor.stopSession()
+    }
+
+    // MARK: - Photo Format Actions (Batch 5.1)
+
+    public func cyclePhotoFormat() async {
+        guard !isCapturing, !isSwitchingCamera else { return }
+        let caps = photoFormatCapabilities
+        let next = VideoConfigurationValidator.nextOption(
+            after: caps.activeFormat,
+            in: caps.supportedFormats
+        )
+        guard next != caps.activeFormat else { return }
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.setPhotoFormat(next)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
     }
 
     // MARK: - Capture Mode & Video Controls (Batch 4.7)
@@ -635,6 +666,7 @@ public final class CameraViewModel {
 
         do {
             let payload = try await sessionActor.capturePhoto(flashMode: activeFlash)
+            lastVerifiedCaptureFormat = payload.verifiedFormat
             if let previewImage = UIImage(data: payload.data) {
                 latestThumbnail = previewImage
             }

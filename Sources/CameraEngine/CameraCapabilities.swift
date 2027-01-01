@@ -182,6 +182,9 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
     public let captureMode: CaptureMode
     public let video: VideoCapabilities
 
+    // Photo output format capabilities (Batch 5.1)
+    public let photoFormats: PhotoFormatCapabilities
+
     public init(
         activeLens: LensDescriptor,
         availableLenses: [LensDescriptor],
@@ -199,7 +202,8 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
         supportsFlash: Bool = false,
         frontCapabilities: FrontCameraCapabilities? = nil,
         captureMode: CaptureMode = .photo,
-        video: VideoCapabilities = VideoCapabilities()
+        video: VideoCapabilities = VideoCapabilities(),
+        photoFormats: PhotoFormatCapabilities = PhotoFormatCapabilities()
     ) {
         self.activeLens = activeLens
         self.availableLenses = availableLenses
@@ -218,6 +222,7 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
         self.frontCapabilities = frontCapabilities
         self.captureMode = captureMode
         self.video = video
+        self.photoFormats = photoFormats
     }
 
     /// Converts the active raw `videoZoomFactor` into a user-facing multiplier (1.0 = Main wide lens).

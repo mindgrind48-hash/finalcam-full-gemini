@@ -2,22 +2,23 @@ import AVFoundation
 import Foundation
 import SharedCore
 
-/// Thread-safe one-shot delegate bridging `AVCapturePhotoOutput` callbacks to async/await.
+/// Thread-safe one-shot delegate bridging `AVCapturePhotoOutput` callbacks to async/await
+/// with byte-level container format verification.
 final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<CapturedPhotoPayload, Error>?
     private let isMirrored: Bool
-    private let preferredExtension: String
+    private let requestedFormat: PhotoFormatOption
     private let onComplete: @Sendable (Int64) -> Void
 
     init(
         isMirrored: Bool,
-        preferredExtension: String,
+        requestedFormat: PhotoFormatOption,
         continuation: CheckedContinuation<CapturedPhotoPayload, Error>,
         onComplete: @escaping @Sendable (Int64) -> Void
     ) {
         self.isMirrored = isMirrored
-        self.preferredExtension = preferredExtension
+        self.requestedFormat = requestedFormat
         self.continuation = continuation
         self.onComplete = onComplete
         super.init()
@@ -38,10 +39,19 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unch
             return
         }
 
+        let verified = PhotoFormatMetadataVerifier.verifyCapturedFormat(
+            data: data,
+            isRawPhotoFlag: photo.isRawPhoto,
+            wasProRAWRequested: requestedFormat == .appleProRAW,
+            fallback: requestedFormat
+        )
+
         let payload = CapturedPhotoPayload(
             data: data,
-            fileExtension: preferredExtension,
-            isMirrored: isMirrored
+            fileExtension: verified.fileExtension,
+            isMirrored: isMirrored,
+            verifiedFormat: verified,
+            isRawPhoto: verified.isRawContainer
         )
         resume(with: .success(payload))
     }

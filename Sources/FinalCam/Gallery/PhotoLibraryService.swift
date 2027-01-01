@@ -25,7 +25,7 @@ public actor PhotoLibraryService {
 
     public init() {}
 
-    /// Saves original captured photo bytes untouched into PhotoKit and links to the FinalCam album.
+    /// Saves original captured photo bytes (HEIF, JPEG, Bayer RAW DNG, or Apple ProRAW DNG) untouched into PhotoKit.
     public func saveCapturedPhoto(_ payload: CapturedPhotoPayload) async throws -> String {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else {
@@ -51,7 +51,7 @@ public actor PhotoLibraryService {
         }
 
         let createdLocalID = idBox.get()
-        AppLogger.gallery.info("Saved photo asset \(createdLocalID, privacy: .public)")
+        AppLogger.gallery.info("Saved \(payload.verifiedFormat.displayLabel, privacy: .public) asset \(createdLocalID, privacy: .public)")
         return createdLocalID
     }
 
