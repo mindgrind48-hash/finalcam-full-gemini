@@ -1,5 +1,5 @@
 import Foundation
-import ImageIO
+@preconcurrency import ImageIO
 import UniformTypeIdentifiers
 
 /// Clean-room EXIF, TIFF, and opt-in `{GPS}` metadata preservation utility for exported JPEG/HEIC images.

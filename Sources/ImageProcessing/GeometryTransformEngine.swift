@@ -62,7 +62,7 @@ public enum GeometryTransformEngine {
     /// Computes the inscribed scale factor needed to eliminate empty corners when rotating a rectangle
     /// of size `(width, height)` by `degrees`.
     public static func inscribedScaleFactor(width: CGFloat, height: CGFloat, degrees: Double) -> CGFloat {
-        guard width > 0, height > 0 else { return 1.0 }
+        guard width > 0, height > 0, width.isFinite, height.isFinite, degrees.isFinite else { return 1.0 }
         let rad = abs(degrees) * .pi / 180.0
         guard rad > 1e-5 else { return 1.0 }
         let cosA = cos(rad)

@@ -1,4 +1,4 @@
-import CoreMotion
+@preconcurrency import CoreMotion
 import Foundation
 import Observation
 

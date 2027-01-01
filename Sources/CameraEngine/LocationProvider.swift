@@ -1,6 +1,6 @@
-import CoreLocation
+@preconcurrency import CoreLocation
 import Foundation
-import ImageIO
+@preconcurrency import ImageIO
 import Observation
 
 /// Lightweight, Sendable geographic coordinate snapshot for opt-in EXIF `{GPS}` tagging.

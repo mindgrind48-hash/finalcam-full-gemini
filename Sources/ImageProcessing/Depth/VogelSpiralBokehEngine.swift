@@ -125,10 +125,19 @@ public enum VogelSpiralBokehEngine {
         let focusRange = Float(parameters.focusRange)
         let boost = Float(parameters.highlightBoost)
         let rim = Float(parameters.bokehRim)
+        let swirl = Float(parameters.bokehSwirl)
+        let catEye = Float(parameters.catEye)
+        let fringe = Float(parameters.colorFringe)
+
+        // Precompute unit-disk Vogel spiral offsets once to avoid per-pixel heap allocations.
+        let baseTaps = generateVogelOffsets(tapCount: tapCount, rotationOffsetRadians: 0.0)
+        let invHalfW = 2.0 / Float(max(1, width))
+        let invHalfH = 2.0 / Float(max(1, height))
 
         var output = [Float](repeating: 1.0, count: count * 4)
 
         for y in 0..<height {
+            let ny = Float(y) * invHalfH - 1.0
             for x in 0..<width {
                 let idx = y * width + x
                 let d = depthDisparity[idx]
@@ -144,40 +153,73 @@ public enum VogelSpiralBokehEngine {
                     continue
                 }
 
+                let nx = Float(x) * invHalfW - 1.0
+                let edgeDist = min(1.0, sqrtf(nx * nx + ny * ny))
                 let ignAngle = interleavedGradientNoiseAngle(x: x, y: y)
-                let taps = generateVogelOffsets(tapCount: tapCount, rotationOffsetRadians: ignAngle)
+                let swirlAngle = ignAngle + swirl * edgeDist * 0.85
+                let cosA = cosf(swirlAngle)
+                let sinA = sinf(swirlAngle)
 
                 var sumR: Float = 0.0
                 var sumG: Float = 0.0
                 var sumB: Float = 0.0
-                var sumW: Float = 0.0
+                var sumWR: Float = 0.0
+                var sumWG: Float = 0.0
+                var sumWB: Float = 0.0
 
-                for (dx, dy) in taps {
-                    let sx = min(max(Int((Float(x) + dx * radius).rounded()), 0), width - 1)
-                    let sy = min(max(Int((Float(y) + dy * radius).rounded()), 0), height - 1)
-                    let sIdx = sy * width + sx
-                    let sb = sIdx * 4
-                    let sr = rgba[sb]
-                    let sg = rgba[sb + 1]
-                    let sbl = rgba[sb + 2]
+                for (bx, by) in baseTaps {
+                    // Rotate unit tap by IGN + Petzval swirl angle
+                    let dx = bx * cosA - by * sinA
+                    let dy = bx * sinA + by * cosA
 
-                    let luma = 0.2126 * sr + 0.7152 * sg + 0.0722 * sbl
-                    let radialNorm = min(1.0, sqrtf(dx * dx + dy * dy))
+                    // Mechanical vignetting cat's-eye clipping toward frame corners
+                    if catEye > 0.01 && edgeDist > 0.2 {
+                        let radialDot = dx * nx + dy * ny
+                        if radialDot > (1.0 - catEye * edgeDist * 0.55) {
+                            continue
+                        }
+                    }
+
+                    let radialNorm = min(1.0, sqrtf(bx * bx + by * by))
                     let rimWeight: Float = 1.0 + rim * (radialNorm * radialNorm * 1.4)
+
+                    // Optional axial chromatic aberration (subtle R/B radius scale offset)
+                    let rScale: Float = 1.0 + fringe * 0.12
+                    let bScale: Float = max(0.75, 1.0 - fringe * 0.12)
+
+                    let gx = min(max(Int((Float(x) + dx * radius).rounded()), 0), width - 1)
+                    let gy = min(max(Int((Float(y) + dy * radius).rounded()), 0), height - 1)
+                    let gb = (gy * width + gx) * 4
+                    let srG = rgba[gb]
+                    let sg = rgba[gb + 1]
+                    let sbG = rgba[gb + 2]
+
+                    let luma = 0.2126 * srG + 0.7152 * sg + 0.0722 * sbG
                     let specWeight: Float = 1.0 + boost * powf(max(0.0, luma - 0.65), 2.0) * 6.0
                     let w = rimWeight * specWeight
 
-                    sumR += sr * w
-                    sumG += sg * w
-                    sumB += sbl * w
-                    sumW += w
+                    if fringe > 0.01 {
+                        let rx = min(max(Int((Float(x) + dx * radius * rScale).rounded()), 0), width - 1)
+                        let ry = min(max(Int((Float(y) + dy * radius * rScale).rounded()), 0), height - 1)
+                        let blx = min(max(Int((Float(x) + dx * radius * bScale).rounded()), 0), width - 1)
+                        let bly = min(max(Int((Float(y) + dy * radius * bScale).rounded()), 0), height - 1)
+                        sumR += rgba[(ry * width + rx) * 4] * w
+                        sumG += sg * w
+                        sumB += rgba[(bly * width + blx) * 4 + 2] * w
+                    } else {
+                        sumR += srG * w
+                        sumG += sg * w
+                        sumB += sbG * w
+                    }
+                    sumWR += w
+                    sumWG += w
+                    sumWB += w
                 }
 
-                let invW = sumW > 1e-6 ? (1.0 / sumW) : 1.0
                 let b = idx * 4
-                output[b] = min(max(sumR * invW, 0.0), 1.0)
-                output[b + 1] = min(max(sumG * invW, 0.0), 1.0)
-                output[b + 2] = min(max(sumB * invW, 0.0), 1.0)
+                output[b] = sumWR > 1e-6 ? min(max(sumR / sumWR, 0.0), 1.0) : rgba[b]
+                output[b + 1] = sumWG > 1e-6 ? min(max(sumG / sumWG, 0.0), 1.0) : rgba[b + 1]
+                output[b + 2] = sumWB > 1e-6 ? min(max(sumB / sumWB, 0.0), 1.0) : rgba[b + 2]
                 output[b + 3] = rgba[b + 3]
             }
         }

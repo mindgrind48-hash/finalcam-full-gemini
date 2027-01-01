@@ -1,7 +1,7 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import Observation
-import Photos
+@preconcurrency import Photos
 import SharedCore
 
 /// Normalized permission state shared across Camera and Photo Library checks.

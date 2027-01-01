@@ -31,6 +31,7 @@ public struct CameraControlBridgeStatus: Sendable, Equatable {
 /// `AVCaptureSystemExposureBiasSlider`, and a custom `AVCaptureSlider` for Manual Focus (`0.0...1.0`).
 public final class CameraControlBridge: NSObject, AVCaptureSessionControlsDelegate, @unchecked Sendable {
     private let callbackQueue = DispatchQueue(label: "com.mindgrind.freshcam.cameraControlBridge")
+    private let lock = NSLock()
     private var onManualFocusChange: (@Sendable (Float) -> Void)?
     private var onControlsActiveChange: (@Sendable (Bool) -> Void)?
     private var attachedControls: [AVCaptureControl] = []
@@ -48,8 +49,10 @@ public final class CameraControlBridge: NSObject, AVCaptureSessionControlsDelega
         onManualFocusChange: @escaping @Sendable (Float) -> Void,
         onControlsActiveChange: (@Sendable (Bool) -> Void)? = nil
     ) -> CameraControlBridgeStatus {
+        lock.lock()
         self.onManualFocusChange = onManualFocusChange
         self.onControlsActiveChange = onControlsActiveChange
+        lock.unlock()
 
         guard session.supportsControls else {
             attachedControls = []
@@ -90,8 +93,12 @@ public final class CameraControlBridge: NSObject, AVCaptureSessionControlsDelega
             )
             focusSlider.value = min(max(device.lensPosition, 0.0), 1.0)
             focusSlider.setActionQueue(callbackQueue) { [weak self] newValue in
+                guard let self else { return }
                 let clamped = min(max(newValue, 0.0), 1.0)
-                self?.onManualFocusChange?(clamped)
+                self.lock.lock()
+                let handler = self.onManualFocusChange
+                self.lock.unlock()
+                handler?(clamped)
             }
             if session.canAddControl(focusSlider) {
                 session.addControl(focusSlider)
@@ -125,7 +132,10 @@ public final class CameraControlBridge: NSObject, AVCaptureSessionControlsDelega
     // MARK: - AVCaptureSessionControlsDelegate
 
     public func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {
-        onControlsActiveChange?(true)
+        lock.lock()
+        let handler = onControlsActiveChange
+        lock.unlock()
+        handler?(true)
     }
 
     public func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {}
@@ -133,6 +143,9 @@ public final class CameraControlBridge: NSObject, AVCaptureSessionControlsDelega
     public func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {}
 
     public func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {
-        onControlsActiveChange?(false)
+        lock.lock()
+        let handler = onControlsActiveChange
+        lock.unlock()
+        handler?(false)
     }
 }

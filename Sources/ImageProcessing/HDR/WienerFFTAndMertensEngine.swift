@@ -66,7 +66,8 @@ public enum WienerFFTTemporalMerger {
         var imag = [Float](repeating: 0.0, count: input.count)
         real.withUnsafeMutableBufferPointer { rPtr in
             imag.withUnsafeMutableBufferPointer { iPtr in
-                var split = DSPSplitComplex(realp: rPtr.baseAddress!, imagp: iPtr.baseAddress!)
+                guard let rBase = rPtr.baseAddress, let iBase = iPtr.baseAddress else { return }
+                var split = DSPSplitComplex(realp: rBase, imagp: iBase)
                 vDSP_fft2d_zip(setup, &split, 1, 0, log2n, log2n, FFTDirection(kFFTDirection_Forward))
             }
         }
@@ -84,7 +85,8 @@ public enum WienerFFTTemporalMerger {
         let scale = 1.0 / Float(real.count)
         r.withUnsafeMutableBufferPointer { rPtr in
             i.withUnsafeMutableBufferPointer { iPtr in
-                var split = DSPSplitComplex(realp: rPtr.baseAddress!, imagp: iPtr.baseAddress!)
+                guard let rBase = rPtr.baseAddress, let iBase = iPtr.baseAddress else { return }
+                var split = DSPSplitComplex(realp: rBase, imagp: iBase)
                 vDSP_fft2d_zip(setup, &split, 1, 0, log2n, log2n, FFTDirection(kFFTDirection_Inverse))
             }
         }

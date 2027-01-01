@@ -1,8 +1,9 @@
 import CoreGraphics
 import Foundation
-import ImageIO
+@preconcurrency import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+@testable import CameraEngine
 @testable import FinalCam
 @testable import ImageProcessing
 
@@ -144,5 +145,43 @@ final class Phase22FinalClosureTests: XCTestCase {
         XCTAssertEqual(low.zebraThreshold, 0.75, accuracy: 0.0001)
         let high = ProViewfinderOverlayOptions(zebraThreshold: 1.5)
         XCTAssertEqual(high.zebraThreshold, 1.0, accuracy: 0.0001)
+    }
+
+    func testViewfinderFrameSamplerRapidStreamReplacementDoesNotDeadlock() {
+        let sampler = ViewfinderFrameSampler()
+        for _ in 0..<25 {
+            _ = sampler.makeStream()
+        }
+        XCTAssertNotNil(sampler.sampleQueue)
+    }
+
+    func testGeometryInscribedScaleFactorGuardsNonFiniteDegrees() {
+        XCTAssertEqual(GeometryTransformEngine.inscribedScaleFactor(width: 1000, height: 800, degrees: .nan), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(GeometryTransformEngine.inscribedScaleFactor(width: 1000, height: 800, degrees: .infinity), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(GeometryTransformEngine.inscribedScaleFactor(width: 0, height: 800, degrees: 5.0), 1.0, accuracy: 0.0001)
+    }
+
+    func testVogelSpiralBokehWithSwirlCatEyeAndColorFringeProducesFiniteOutput() {
+        let w = 16
+        let h = 16
+        let rgba = [Float](repeating: 0.65, count: w * h * 4)
+        let depth = [Float](repeating: 0.1, count: w * h)
+        var params = ExtendedBokehParameters.defaults
+        params.simulatedApertureFNumber = 1.4
+        params.virtualFocalLengthMM = 85.0
+        params.bokehSwirl = 0.6
+        params.catEye = 0.5
+        params.colorFringe = 0.4
+
+        let out = VogelSpiralBokehEngine.renderBokeh(
+            rgba: rgba,
+            depthDisparity: depth,
+            width: w,
+            height: h,
+            parameters: params,
+            tapCount: 32
+        )
+        XCTAssertEqual(out.count, rgba.count)
+        XCTAssertTrue(out.allSatisfy { $0.isFinite && $0 >= 0.0 && $0 <= 1.0 })
     }
 }

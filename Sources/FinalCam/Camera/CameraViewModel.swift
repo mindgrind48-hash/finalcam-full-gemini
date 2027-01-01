@@ -301,11 +301,14 @@ public final class CameraViewModel {
 
     public func stop() async {
         cancelCountdown()
+        reticleHideTask?.cancel()
+        reticleHideTask = nil
         stopRecordingTimer()
         stopViewfinderTelemetryLoop()
         stopPriorityMeteringLoop()
         motionMeter.stop()
         if isRecordingVideo {
+            _ = try? await sessionActor.stopVideoRecording()
             isRecordingVideo = false
         }
         sessionState = await sessionActor.stopSession()

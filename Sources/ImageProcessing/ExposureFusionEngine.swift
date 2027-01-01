@@ -2,7 +2,7 @@ import CoreGraphics
 @preconcurrency import CoreImage
 @preconcurrency import CoreImage.CIFilterBuiltins
 import Foundation
-import ImageIO
+@preconcurrency import ImageIO
 import Metal
 import SharedCore
 

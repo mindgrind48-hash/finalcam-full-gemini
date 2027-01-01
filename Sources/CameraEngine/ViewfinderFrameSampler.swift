@@ -54,6 +54,7 @@ public final class ViewfinderFrameSampler: NSObject, AVCaptureVideoDataOutputSam
     private let analyzer = ViewfinderTelemetryAnalyzer()
     private var config = ViewfinderTelemetryConfig()
     private var lastSampleTimestamp: Double = -1.0
+    private var streamToken: UInt64 = 0
     private var continuation: AsyncStream<ViewfinderTelemetryPacket>.Continuation?
 
     private let targetWidth: Int = 64
@@ -74,14 +75,21 @@ public final class ViewfinderFrameSampler: NSObject, AVCaptureVideoDataOutputSam
     public func makeStream() -> AsyncStream<ViewfinderTelemetryPacket> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             self.lock.lock()
-            self.continuation?.finish()
+            let previous = self.continuation
+            self.streamToken &+= 1
+            let token = self.streamToken
             self.continuation = continuation
             self.lock.unlock()
+
+            // Finish any previous stream outside the lock to prevent re-entrant deadlock.
+            previous?.finish()
 
             continuation.onTermination = { [weak self] _ in
                 guard let self else { return }
                 self.lock.lock()
-                self.continuation = nil
+                if self.streamToken == token {
+                    self.continuation = nil
+                }
                 self.lock.unlock()
             }
         }
