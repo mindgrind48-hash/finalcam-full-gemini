@@ -150,6 +150,8 @@ public actor CameraSessionActor {
             }
         }
         if connection.isVideoMirroringSupported {
+            // Setting isVideoMirrored while automatic mirroring is on raises an Objective-C exception.
+            connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = (currentPosition == .front) && mirrorFrontPhotos
         }
         if connection.isVideoStabilizationSupported {
@@ -184,11 +186,11 @@ public actor CameraSessionActor {
         }
 
         let startDate = recordingStartDate ?? Date()
-        defer {
-            activeVideoDelegate = nil
-            recordingStartDate = nil
-            isRecordingVideo = false
-        }
+        // Claim the delegate before suspending: actor reentrancy would otherwise let a second
+        // stop call overwrite the continuation, or clear a newer recording's delegate afterwards.
+        activeVideoDelegate = nil
+        recordingStartDate = nil
+        isRecordingVideo = false
 
         if movieFileOutput.isRecording {
             movieFileOutput.stopRecording()
@@ -603,6 +605,7 @@ public actor CameraSessionActor {
                 }
             }
             if connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = shouldMirror
             }
         }
