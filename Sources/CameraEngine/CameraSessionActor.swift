@@ -3,7 +3,7 @@ import Foundation
 import SharedCore
 
 /// Actor isolating all `AVCaptureSession` configuration, lifecycle, lens selection,
-/// and capture mutations off the main thread.
+/// zoom control, and capture mutations off the main thread.
 public actor CameraSessionActor {
     public nonisolated let session: AVCaptureSession
 
@@ -84,14 +84,14 @@ public actor CameraSessionActor {
         return state
     }
 
-    /// Applies a dynamically discovered zoom preset (clamped safely to hardware bounds).
-    public func applyZoomPreset(_ preset: ZoomPreset) throws -> CameraCapabilitiesSnapshot? {
+    /// Applies an immediate, hardware-clamped raw `videoZoomFactor` (used by pinch and precision slider).
+    public func setZoomFactor(_ deviceZoom: Double) throws -> CameraCapabilitiesSnapshot? {
         guard let device = activeDevice else {
             throw CameraError.cameraUnavailable
         }
 
         let clamped = min(
-            max(CGFloat(preset.deviceZoomFactor), device.minAvailableVideoZoomFactor),
+            max(CGFloat(deviceZoom), device.minAvailableVideoZoomFactor),
             device.maxAvailableVideoZoomFactor
         )
 
@@ -106,8 +106,64 @@ public actor CameraSessionActor {
             throw CameraError.configurationFailed(reason: error.localizedDescription)
         }
 
+        refreshCapabilitiesSnapshot(overrideZoomFactor: Double(clamped))
+        return capabilities
+    }
+
+    /// Smoothly ramps hardware zoom toward a target `videoZoomFactor` at a clamped rate.
+    public func rampZoom(to deviceZoom: Double, rate: Float = ZoomController.defaultPresetRampRate) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        let clamped = min(
+            max(CGFloat(deviceZoom), device.minAvailableVideoZoomFactor),
+            device.maxAvailableVideoZoomFactor
+        )
+        let safeRate = ZoomController.clampedRampRate(rate)
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.isRampingVideoZoom {
+                device.cancelVideoZoomRamp()
+            }
+            if abs(device.videoZoomFactor - clamped) < 0.01 {
+                device.videoZoomFactor = clamped
+            } else {
+                device.ramp(toVideoZoomFactor: clamped, withRate: safeRate)
+            }
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        refreshCapabilitiesSnapshot(overrideZoomFactor: Double(clamped))
+        return capabilities
+    }
+
+    /// Cancels any active hardware zoom ramp (e.g., when a user begins pinching).
+    public func cancelZoomRamp() -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else { return capabilities }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.isRampingVideoZoom {
+                device.cancelVideoZoomRamp()
+            }
+        } catch {
+            AppLogger.camera.warning("Failed to cancel zoom ramp: \(error.localizedDescription, privacy: .public)")
+        }
         refreshCapabilitiesSnapshot()
         return capabilities
+    }
+
+    /// Applies a dynamically discovered zoom preset using smooth hardware ramping.
+    public func applyZoomPreset(_ preset: ZoomPreset, smooth: Bool = true) throws -> CameraCapabilitiesSnapshot? {
+        if smooth {
+            return try rampZoom(to: preset.deviceZoomFactor, rate: ZoomController.defaultPresetRampRate)
+        } else {
+            return try setZoomFactor(preset.deviceZoomFactor)
+        }
     }
 
     /// Captures a single HEIF (or JPEG fallback) still photo with proper gravity-based rotation.
@@ -162,17 +218,32 @@ public actor CameraSessionActor {
         inFlightDelegates.removeValue(forKey: uniqueID)
     }
 
-    private func refreshCapabilitiesSnapshot() {
+    private func refreshCapabilitiesSnapshot(overrideZoomFactor: Double? = nil) {
         guard let device = activeDevice else {
             capabilities = nil
             return
         }
         let allDevices = CameraDiscoveryService.discoverDevices(for: currentPosition)
-        capabilities = CameraDiscoveryService.makeCapabilitiesSnapshot(
+        let baseSnapshot = CameraDiscoveryService.makeCapabilitiesSnapshot(
             activeDevice: device,
             position: currentPosition,
             allDevicesForPosition: allDevices
         )
+
+        if let overrideZoomFactor {
+            capabilities = CameraCapabilitiesSnapshot(
+                activeLens: baseSnapshot.activeLens,
+                availableLenses: baseSnapshot.availableLenses,
+                zoomPresets: baseSnapshot.zoomPresets,
+                baseWideZoomFactor: baseSnapshot.baseWideZoomFactor,
+                currentDeviceZoomFactor: overrideZoomFactor,
+                minDeviceZoomFactor: baseSnapshot.minDeviceZoomFactor,
+                maxDeviceZoomFactor: baseSnapshot.maxDeviceZoomFactor,
+                switchOverDeviceZoomFactors: baseSnapshot.switchOverDeviceZoomFactors
+            )
+        } else {
+            capabilities = baseSnapshot
+        }
     }
 
     private func configureSession(for position: CameraPosition, preferredDeviceID: String?) throws {

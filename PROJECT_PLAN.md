@@ -58,7 +58,7 @@
 
 ### Phase 4 — Camera Controls (Small Sequential Batches)
 - **Batch 4.1 [COMPLETED]:** Dynamic camera discovery (`AVCaptureDevice.DiscoverySession`) and physical/virtual lens switching (`CameraCapabilities`, `CameraDiscoveryService`, `CameraSessionActor.selectLens`, lens picker with fixed aperture readout, runtime zoom preset pills, and `CameraDiscoveryTests`).
-- **Batch 4.2:** Smooth zoom, pinch-to-zoom, zoom ramping (`ramp(toVideoZoomFactor:withRate:)`), and preset zoom pills derived from device switch-over factors.
+- **Batch 4.2 [COMPLETED]:** Smooth zoom, pinch-to-zoom (`MagnifyGesture`), hardware zoom ramping (`rampZoom` / `cancelZoomRamp`), logarithmic precision zoom slider (`ZoomController`), and `CameraZoomTests`.
 - **Batch 4.3:** Tap-to-focus, AF/AE lock, focus peaking/indicator, and manual lens position (`setFocusModeLocked(lensPosition:)`) where supported.
 - **Batch 4.4:** Exposure bias (EV), manual ISO & shutter speed (`setExposureModeCustom`), and manual white balance temperature/tint (`setWhiteBalanceModeLocked`) where supported, with live exposure meter.
 - **Batch 4.5:** Flash (auto/on/off/torch), self-timer (3s/10s), aspect ratio (4:3, 16:9, 1:1 + dynamic front aspect ratio where supported), orientation handling, and composition grids/level.

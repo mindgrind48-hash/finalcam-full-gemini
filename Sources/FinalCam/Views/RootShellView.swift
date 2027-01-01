@@ -10,6 +10,7 @@ public struct RootShellView: View {
     @State private var cameraViewModel = CameraViewModel()
     @State private var thermalPolicy: ThermalPolicy = ThermalPolicy.current()
     @State private var isShowingGallery: Bool = false
+    @State private var isShowingZoomSlider: Bool = false
 
     public init(permissions: PermissionManager) {
         self.permissions = permissions
@@ -51,6 +52,16 @@ public struct RootShellView: View {
         ZStack {
             CameraPreviewView(session: cameraViewModel.captureSession)
                 .ignoresSafeArea()
+                .gesture(
+                    MagnifyGesture()
+                        .onChanged { value in
+                            let scale = Double(value.magnification)
+                            Task { await cameraViewModel.updatePinchZoom(magnification: scale) }
+                        }
+                        .onEnded { _ in
+                            cameraViewModel.endPinchZoom()
+                        }
+                )
 
             if cameraViewModel.showShutterFlash {
                 Color.black.opacity(0.75)
@@ -61,6 +72,19 @@ public struct RootShellView: View {
             VStack(spacing: 0) {
                 topStatusBar
                 Spacer()
+                if cameraViewModel.isPinchingZoom {
+                    Text(cameraViewModel.formattedDisplayZoom)
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.yellow)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .padding(.bottom, 10)
+                        .transition(.opacity)
+                }
+                if isShowingZoomSlider && cameraViewModel.canZoom {
+                    precisionZoomSlider
+                }
                 zoomPresetBar
                 bottomCaptureDock
             }
@@ -155,9 +179,34 @@ public struct RootShellView: View {
         }
     }
 
+    private var precisionZoomSlider: some View {
+        HStack(spacing: 10) {
+            Text(cameraViewModel.formattedDisplayZoom)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(.yellow)
+                .frame(minWidth: 42, alignment: .leading)
+
+            Slider(
+                value: Binding(
+                    get: { cameraViewModel.zoomSliderProgress },
+                    set: { newProgress in
+                        Task { await cameraViewModel.setZoomSliderProgress(newProgress) }
+                    }
+                ),
+                in: 0.0...1.0
+            )
+            .tint(.yellow)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.black.opacity(0.55), in: Capsule())
+        .padding(.horizontal, 24)
+        .padding(.bottom, 10)
+    }
+
     @ViewBuilder
     private var zoomPresetBar: some View {
-        if let caps = cameraViewModel.capabilities, caps.zoomPresets.count > 1 {
+        if let caps = cameraViewModel.capabilities, caps.zoomPresets.count > 1 || cameraViewModel.canZoom {
             HStack(spacing: 8) {
                 ForEach(caps.zoomPresets) { preset in
                     let isSelected = abs(caps.currentDeviceZoomFactor - preset.deviceZoomFactor) < 0.15
@@ -178,6 +227,21 @@ public struct RootShellView: View {
                             )
                     }
                     .accessibilityLabel("Zoom \(preset.displayLabel)")
+                }
+
+                if cameraViewModel.canZoom {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isShowingZoomSlider.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isShowingZoomSlider ? .yellow : .white)
+                            .frame(width: 34, height: 34)
+                            .background(.black.opacity(0.45), in: Circle())
+                    }
+                    .accessibilityLabel("Toggle Precision Zoom Slider")
                 }
             }
             .padding(.horizontal, 12)

@@ -17,12 +17,34 @@ public final class CameraViewModel {
     public private(set) var capabilities: CameraCapabilitiesSnapshot?
     public private(set) var isCapturing: Bool = false
     public private(set) var isSwitchingCamera: Bool = false
+    public private(set) var isPinchingZoom: Bool = false
     public private(set) var showShutterFlash: Bool = false
     public private(set) var latestThumbnail: UIImage?
     public private(set) var errorBanner: String?
 
+    private var pinchStartDeviceZoom: Double?
+
     public var captureSession: AVCaptureSession {
         sessionActor.session
+    }
+
+    public var formattedDisplayZoom: String {
+        guard let caps = capabilities else { return "1×" }
+        return CameraDiscoveryService.formatZoomLabel(caps.currentDisplayZoomMultiplier)
+    }
+
+    public var zoomSliderProgress: Double {
+        guard let caps = capabilities else { return 0.0 }
+        return ZoomController.sliderProgress(
+            forDeviceZoom: caps.currentDeviceZoomFactor,
+            minDeviceZoom: caps.minDeviceZoomFactor,
+            maxDeviceZoom: caps.maxDeviceZoomFactor
+        )
+    }
+
+    public var canZoom: Bool {
+        guard let caps = capabilities else { return false }
+        return caps.maxDeviceZoomFactor > caps.minDeviceZoomFactor + 0.05
     }
 
     public init(
@@ -54,6 +76,7 @@ public final class CameraViewModel {
         guard !isSwitchingCamera, !isCapturing else { return }
         isSwitchingCamera = true
         errorBanner = nil
+        pinchStartDeviceZoom = nil
         defer { isSwitchingCamera = false }
 
         do {
@@ -70,6 +93,7 @@ public final class CameraViewModel {
         guard !isSwitchingCamera, !isCapturing else { return }
         isSwitchingCamera = true
         errorBanner = nil
+        pinchStartDeviceZoom = nil
         defer { isSwitchingCamera = false }
 
         do {
@@ -85,7 +109,50 @@ public final class CameraViewModel {
         guard !isSwitchingCamera else { return }
         errorBanner = nil
         do {
-            capabilities = try await sessionActor.applyZoomPreset(preset)
+            capabilities = try await sessionActor.applyZoomPreset(preset, smooth: true)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func updatePinchZoom(magnification: Double) async {
+        guard let caps = capabilities, canZoom, !isSwitchingCamera else { return }
+
+        if pinchStartDeviceZoom == nil {
+            isPinchingZoom = true
+            let currentCaps = await sessionActor.cancelZoomRamp() ?? caps
+            pinchStartDeviceZoom = currentCaps.currentDeviceZoomFactor
+        }
+
+        guard let startZoom = pinchStartDeviceZoom else { return }
+        let target = ZoomController.pinchTargetDeviceZoom(
+            startDeviceZoom: startZoom,
+            magnification: magnification,
+            minDeviceZoom: caps.minDeviceZoomFactor,
+            maxDeviceZoom: caps.maxDeviceZoomFactor
+        )
+
+        do {
+            capabilities = try await sessionActor.setZoomFactor(target)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func endPinchZoom() {
+        pinchStartDeviceZoom = nil
+        isPinchingZoom = false
+    }
+
+    public func setZoomSliderProgress(_ progress: Double) async {
+        guard let caps = capabilities, canZoom, !isSwitchingCamera else { return }
+        let target = ZoomController.deviceZoom(
+            forSliderProgress: progress,
+            minDeviceZoom: caps.minDeviceZoomFactor,
+            maxDeviceZoom: caps.maxDeviceZoomFactor
+        )
+        do {
+            capabilities = try await sessionActor.setZoomFactor(target)
         } catch {
             errorBanner = error.localizedDescription
         }
