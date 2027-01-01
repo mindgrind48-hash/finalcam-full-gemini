@@ -1,0 +1,101 @@
+# FinalCam — Complete Project Plan & Development Roadmap
+
+**App Name:** FinalCam  
+**Bundle Identifier:** `com.mindgrind.freshcam`  
+**Repository:** `https://github.com/mindgrind48-hash/finalcam`  
+**Target Device:** iPhone 17 Pro Max (iOS 26+, A19 Pro)  
+**Development Host:** Windows 11 Pro (no local Mac/Xcode; remote CI via GitHub Actions `macos-26` / `macos-15` Xcode runners)  
+**Original Source License:** MIT License  
+
+---
+
+## Core Engineering, Honesty & Licensing Mandates
+
+1. **Strict Incremental Batching:** Maximum **five (5) concrete tasks** per batch. Each batch focuses on one small, related area, preserves previously working features, is verified/tested, updates `PROJECT_PLAN.md` and `PROJECT_PROGRESS.md`, and stops for explicit user approval (`CONTINUE`, `FIX`, `STATUS`, `PACKAGE`).
+2. **Public Apple APIs Only:** Swift 6, SwiftUI, AVFoundation, Metal, Accelerate, Core Image, Vision, Core ML, PhotoKit.
+3. **Strict Honesty Rules:**
+   - Never claim direct access to Apple's private Camera processing pipeline.
+   - Never label an ordinary processed photo as RAW or Apple ProRAW.
+   - Never claim simulated aperture changes the physical lens aperture (all iPhone 17 Pro Max lenses have fixed apertures: ƒ/1.78 Main, ƒ/2.2 Ultra Wide, ƒ/2.8 Telephoto, ƒ/1.9 Front).
+   - Detect all hardware capabilities dynamically at runtime (never hardcode unsupported lenses, resolutions, zoom factors, or frame rates).
+   - Never invent quality ratings or benchmark numbers; report only actual measured timing, memory, and thermal telemetry.
+4. **Strict Concurrency & Memory Safety:** Swift 6 strict concurrency; never block the main thread; bounded capture/processing queues; sequential AI model loading with immediate post-inference memory release; respect `ProcessInfo.thermalState` and iOS Jetsam limits.
+5. **Non-Destructive Photo Integrity:** Keep original captured photos unchanged; store edits as non-destructive recipes with undo/redo and before/after comparison.
+6. **Strict Licensing Hygiene:**
+   - Original FinalCam source code uses the **MIT License**.
+   - Every third-party component and Core ML model weight must have a verified permissive, commercial-safe, redistributable license (MIT, Apache-2.0, BSD).
+   - **Strictly forbidden:** `MITNC-1.0`, "No Claude" / AI-assistant-restrictive components (e.g., legacy `Vendor/StylePortCore`), `CC-BY-NC-4.0` (e.g., Depth Anything V2 Base/Large/Giant), `Apple AMLR` research-only weights (e.g., Depth Pro / Depth Pro 2), and unclear-license weights.
+7. **Reproducible Windows + GitHub Actions Delivery:**
+   - Reproducible macOS/Xcode GitHub Actions workflow (`xcodegen` + `xcodebuild`).
+   - Complete ZIP package with manifest, SHA-256 checksums, third-party notices, build/test report, and beginner-friendly Windows PowerShell push instructions at the end of every major phase.
+
+---
+
+## Phase-by-Phase Roadmap & Acceptance Criteria
+
+### Phase 1 — Research (No App Coding)
+- **Batch 1.1 (5 Tasks):**
+  1. Document iPhone 17 Pro Max rear & front camera hardware matrix (marking runtime-verified AVFoundation properties).
+  2. Audit public Apple frameworks (AVFoundation, Metal, Accelerate, Core Image, Vision, Core ML, PhotoKit) and mutual-exclusion rules.
+  3. Document supported photo & video capture formats, metadata fidelity, and honesty constraints.
+  4. Document computational photography algorithms (HDR+ burst alignment/fusion, Night mode NR, Portrait depth/matting/bokeh, natural skin/texture protection) and Jetsam/thermal constraints.
+  5. Complete Core ML model & licensing audit (approved permissive models vs. rejected non-commercial/restricted models) and GitHub Actions macOS/Xcode CI build strategy.
+- **Acceptance Criteria:** `docs/PHASE1_RESEARCH.md`, `docs/MODEL_LICENSING_AUDIT.md`, `THIRD_PARTY_NOTICES.md`, `PROJECT_PLAN.md`, and `PROJECT_PROGRESS.md` created and verified; zero Swift app code written; zero forbidden licenses included.
+
+### Phase 2 — Architecture & Specification (No App Coding Yet)
+- **Batch 2.1 (5 Tasks):**
+  1. Product specification & UI/UX wireflow (viewfinder, pro HUD, Mode selector, Portrait, Model Lab, Gallery/Editor).
+  2. Modular Swift package / target architecture (`FinalCamApp`, `CameraEngine`, `ImagePipeline`, `ModelLab`, `GalleryEditor`, `SharedCore`).
+  3. Core data models & non-destructive edit recipe schema (Codable, versioned, original-preserving).
+  4. Concurrency, session lifecycle, bounded-queue, and Jetsam/thermal budget architecture.
+  5. Testing plan (unit tests, synthetic Metal/Core Image tests, CI macOS/Xcode test matrix, on-device iPhone 17 Pro Max verification checklist).
+- **Acceptance Criteria:** Complete architecture specs in `docs/PRODUCT_SPEC.md`, `docs/ARCHITECTURE.md`, `docs/DATA_MODELS.md`, and `docs/TESTING_PLAN.md` (**COMPLETED in Batch 2.1**); ready to scaffold Phase 3 cleanly.
+
+### Phase 3 — Basic Camera & CI Foundation
+- **Batch 3.1 (Project Scaffold & CI) [COMPLETED]:** `project.yml` (XcodeGen), MIT `LICENSE`, Swift 6 app entry, GitHub Actions `ubuntu-24.04` hygiene + `macos-15`/`macos-26` Xcode build & test workflow, camera/photo permissions & Info.plist usage descriptions, and `SharedCore`/`PermissionManager` unit tests.
+- **Batch 3.2 (Core Camera Session & Basic Gallery) [COMPLETED]:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (Xcode 27.3) CI workflow, `CameraEngine` (`CameraSessionActor` + `PhotoCaptureDelegate` + `RotationCoordinator`), `CameraPreviewView`, front/rear camera switch, HEIF/JPEG shutter capture, `PhotoLibraryService` + `BasicGalleryView`, and `CameraEngineTests`.
+- **Acceptance Criteria:** Clean compile + unit tests passing on GitHub Actions macOS/Xcode runner; live preview, front/rear switch, shutter capture, and basic gallery functional without main-thread blocking.
+
+### Phase 4 — Camera Controls (Small Sequential Batches)
+- **Batch 4.1:** Dynamic camera discovery (`AVCaptureDevice.DiscoverySession`) and physical/virtual lens switching (0.5x Ultra Wide, 1x Main, 2x optical-quality crop, 4x Telephoto, 8x optical-quality crop where dynamically reported).
+- **Batch 4.2:** Smooth zoom, pinch-to-zoom, zoom ramping (`ramp(toVideoZoomFactor:withRate:)`), and preset zoom pills derived from device switch-over factors.
+- **Batch 4.3:** Tap-to-focus, AF/AE lock, focus peaking/indicator, and manual lens position (`setFocusModeLocked(lensPosition:)`) where supported.
+- **Batch 4.4:** Exposure bias (EV), manual ISO & shutter speed (`setExposureModeCustom`), and manual white balance temperature/tint (`setWhiteBalanceModeLocked`) where supported, with live exposure meter.
+- **Batch 4.5:** Flash (auto/on/off/torch), self-timer (3s/10s), aspect ratio (4:3, 16:9, 1:1 + dynamic front aspect ratio where supported), orientation handling, and composition grids/level.
+- **Batch 4.6:** Front-camera 18MP Center Stage capabilities (`AVCaptureSmartFramingMonitor`, `supportedDynamicAspectRatios` on iOS 26+, Retina Flash, portrait/depth availability check).
+- **Batch 4.7:** Video recording (`AVCaptureMovieFileOutput` / `AVAssetWriter`), dynamic resolution/FPS discovery (up to 4K 120fps on Main where supported), codecs (HEVC, H.264, ProRes where supported), stabilization, and audio input.
+- **Acceptance Criteria:** Every visible control is either dynamically supported and functional or explicitly disabled with a clear hardware explanation.
+
+### Phase 5 — Photo Formats & Metadata Verification
+- **Batch 5.1:** Format selector & dynamic capability engine for HEIF (8/10-bit Display P3), JPEG, Bayer RAW (DNG), and genuine Apple ProRAW (12-bit linear DNG via `isAppleProRAWSupported` + `isAppleProRAWPixelFormat`).
+- **Batch 5.2:** Simultaneous RAW+HEIF capture, EXIF/MakerNote/TIFF/DNG metadata inspector, and automated format-verification tests confirming real container UTI, pixel format, bit depth, and color space (zero fake RAW labels).
+- **Acceptance Criteria:** Actual output files verified by UTI, dimensions, bit depth, and metadata tags.
+
+### Phase 6 — Image Processing Engine (Metal + Core Image + Accelerate)
+- **Batch 6.1:** Natural color pipeline in linear/Display P3 working space (exposure, tone-mapped highlights/shadows, white balance, micro-contrast).
+- **Batch 6.2:** Edge-aware sharpening, luminance/chroma noise reduction, subtle optical film grain, and frequency-separation skin smoothing with pore/hair texture protection.
+- **Acceptance Criteria:** Metal shaders compile cleanly; deterministic unit tests validate non-clipping tone curves, texture preservation, and zero plastic skin over-smoothing.
+
+### Phase 7 — HDR & Night Photography
+- **Batch 7.1:** Multi-frame bracket/burst capture manager (respecting ProRAW/bracket mutual exclusion and bounded frame buffers).
+- **Batch 7.2:** Metal pyramidal frame alignment (ECC/phase-correlation), ghost rejection mask, Mertens-style exposure fusion, and handheld Night multi-frame temporal denoising.
+- **Acceptance Criteria:** Burst pipeline runs within bounded memory ceiling, aborts gracefully under `.critical` thermal pressure, and preserves original frames.
+
+### Phase 8 — Portrait Photography
+- **Batch 8.1:** Hardware `AVDepthData` + `AVPortraitEffectsMatte` + `AVSemanticSegmentationMatte` (hair, skin, teeth, glasses) capture and Apple Vision (`VNGeneratePersonSegmentationRequest`, `VNGenerateForegroundInstanceMaskRequest`) fallback.
+- **Batch 8.2:** Optional AI depth & hair-matting integration (via Model Lab), hair-edge protection, physically inspired disc/hexagonal bokeh with specular highlight preservation, and simulated aperture slider (explicitly labeled as simulated depth-of-field).
+- **Acceptance Criteria:** Clean hair separation without haloing, realistic depth falloff, and honest UI labeling.
+
+### Phase 9 — Model Lab
+- **Batch 9.1:** Model registry & manifest (Apple Native, Apple Vision fallback, Optional AI models, Auto Best selector), license viewer, and SHA-256 verified resumable downloader with install/update/delete.
+- **Batch 9.2:** Sequential Core ML inference runner (strict tensor shape/stride verification, immediate memory unload after run), side-by-side comparison on the exact same original photo, and live telemetry logger (actual ms latency, peak MB delta, thermal state).
+- **Acceptance Criteria:** Initial IPA stays lean; models download/verify/delete cleanly; zero fabricated benchmark numbers; sequential loading verified.
+
+### Phase 10 — Gallery & Non-Destructive Editor
+- **Batch 10.1:** Photo library browser (FinalCam album + PhotoKit), metadata & format badges (HEIF/JPEG/RAW/ProRAW/Portrait/HDR), and original asset preservation.
+- **Batch 10.2:** Full non-destructive editor (exposure, color, tone, sharpening, NR, portrait aperture, Model Lab re-processing), undo/redo stack, hold-for-original before/after, and clean export with preserved EXIF/GPS/color profile.
+- **Acceptance Criteria:** Original photo bytes remain unmodified; edits serialize/deserialize losslessly; undo/redo and before/after work reliably.
+
+### Phase 11 — Final Quality Assurance & Release Packaging
+- **Batch 11.1:** Complete Swift 6 concurrency audit, memory leak & Jetsam stress checklist, full unit/integration test run on GitHub Actions macOS/Xcode, and final release ZIP with manifest, SHA-256 checksums, third-party notices, build/test report, and PowerShell instructions.
+- **Acceptance Criteria:** Green GitHub Actions build & test report, zero unresolved P0/P1 defects, complete audited release package.

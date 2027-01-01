@@ -1,0 +1,170 @@
+@preconcurrency import Photos
+import CameraEngine
+import Foundation
+import SharedCore
+import UIKit
+
+/// Lightweight Sendable descriptor for a photo stored in the user's Photo Library.
+public struct GalleryAssetItem: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let creationDate: Date
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+
+    public init(id: String, creationDate: Date, pixelWidth: Int, pixelHeight: Int) {
+        self.id = id
+        self.creationDate = creationDate
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+    }
+}
+
+/// Actor encapsulating PhotoKit reads and writes so the main thread never performs library I/O.
+public actor PhotoLibraryService {
+    private let albumTitle = "FinalCam"
+
+    public init() {}
+
+    /// Saves original captured photo bytes untouched into PhotoKit and links to the FinalCam album.
+    public func saveCapturedPhoto(_ payload: CapturedPhotoPayload) async throws -> String {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            throw CameraError.photoLibraryPermissionDenied
+        }
+
+        let album = try await ensureFinalCamAlbum()
+        let idBox = LockedValueBox<String>("")
+
+        try await PHPhotoLibrary.shared().performChanges {
+            let creationRequest = PHAssetCreationRequest.forAsset()
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = "FinalCam_\(Int(payload.capturedAt.timeIntervalSince1970)).\(payload.fileExtension)"
+            creationRequest.addResource(with: .photo, data: payload.data, options: options)
+
+            if let placeholder = creationRequest.placeholderForCreatedAsset {
+                idBox.set(placeholder.localIdentifier)
+                if let album,
+                   let albumChangeRequest = PHAssetCollectionChangeRequest(for: album) {
+                    albumChangeRequest.addAssets([placeholder] as NSFastEnumeration)
+                }
+            }
+        }
+
+        let createdLocalID = idBox.get()
+        AppLogger.gallery.info("Saved photo asset \(createdLocalID, privacy: .public)")
+        return createdLocalID
+    }
+
+    /// Fetches the most recent photos from the FinalCam album (falling back to recent library photos).
+    public func fetchRecentAssets(limit: Int = 60) -> [GalleryAssetItem] {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else { return [] }
+
+        let fetchOptions = PHFetchOptions()
+        fetchOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        fetchOptions.fetchLimit = limit
+        fetchOptions.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+
+        let result: PHFetchResult<PHAsset>
+        if let album = findFinalCamAlbum() {
+            result = PHAsset.fetchAssets(in: album, options: fetchOptions)
+        } else {
+            result = PHAsset.fetchAssets(with: .image, options: fetchOptions)
+        }
+
+        var items: [GalleryAssetItem] = []
+        items.reserveCapacity(result.count)
+        result.enumerateObjects { asset, _, _ in
+            items.append(
+                GalleryAssetItem(
+                    id: asset.localIdentifier,
+                    creationDate: asset.creationDate ?? .distantPast,
+                    pixelWidth: asset.pixelWidth,
+                    pixelHeight: asset.pixelHeight
+                )
+            )
+        }
+        return items
+    }
+
+    /// Loads a UIImage thumbnail or display-sized image for a given `PHAsset.localIdentifier`.
+    public func loadImage(for localIdentifier: String, targetSize: CGSize) async -> UIImage? {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let asset = assets.firstObject else { return nil }
+
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+
+        return await withCheckedContinuation { continuation in
+            let guardBox = OnceContinuationBox<UIImage?>(continuation: continuation)
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: targetSize,
+                contentMode: .aspectFill,
+                options: options
+            ) { image, _ in
+                guardBox.resume(returning: image)
+            }
+        }
+    }
+
+    private func findFinalCamAlbum() -> PHAssetCollection? {
+        let options = PHFetchOptions()
+        options.predicate = NSPredicate(format: "title = %@", albumTitle)
+        return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: options).firstObject
+    }
+
+    private func ensureFinalCamAlbum() async throws -> PHAssetCollection? {
+        if let existing = findFinalCamAlbum() {
+            return existing
+        }
+
+        let title = albumTitle
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
+        }
+        return findFinalCamAlbum()
+    }
+}
+
+/// Thread-safe value container for capturing values across PhotoKit `@Sendable` change blocks.
+private final class LockedValueBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+
+    init(_ initialValue: T) {
+        self.value = initialValue
+    }
+
+    func set(_ newValue: T) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
+
+    func get() -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+/// Ensures PhotoKit image request callbacks resume a `CheckedContinuation` at most once.
+private final class OnceContinuationBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+
+    init(continuation: CheckedContinuation<T, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(returning value: T) {
+        lock.lock()
+        let active = continuation
+        continuation = nil
+        lock.unlock()
+        active?.resume(returning: value)
+    }
+}

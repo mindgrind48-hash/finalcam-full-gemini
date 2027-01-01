@@ -1,0 +1,180 @@
+name: FinalCam iOS CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  hygiene-audit:
+    name: License, Placeholder & Manifest Hygiene (Ubuntu 24.04 ARM64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify license hygiene and zero placeholders
+        run: |
+          python3 - << 'EOF'
+          import os, sys
+
+          forbidden_in_code = [
+              "MITNC-1.0",
+              "NO CLAUDE",
+              "StylePortCore",
+              "remaining code omitted",
+          ]
+
+          errors = []
+          for root_dir in ["Sources", "Tests"]:
+              if not os.path.isdir(root_dir):
+                  continue
+              for dirpath, _, filenames in os.walk(root_dir):
+                  for fn in filenames:
+                      path = os.path.join(dirpath, fn)
+                      text = open(path, "r", encoding="utf-8", errors="ignore").read()
+                      for token in forbidden_in_code:
+                          if token.lower() in text.lower():
+                              errors.append(f"Forbidden token '{token}' found in {path}")
+
+          for required in ["LICENSE", "project.yml", "PROJECT_PLAN.md", "PROJECT_PROGRESS.md", "THIRD_PARTY_NOTICES.md"]:
+              if not os.path.isfile(required):
+                  errors.append(f"Missing required project file: {required}")
+
+          if errors:
+              print("\n".join(errors))
+              sys.exit(1)
+
+          print("Hygiene audit PASSED.")
+          EOF
+
+  ios-build-arm64:
+    name: Build iOS App & Verify Tests (Ubuntu 24.04 ARM64 + Xcode 27.3)
+    needs: hygiene-audit
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download and verify XcodeGen 2.48.0
+        run: |
+          set -euo pipefail
+          mkdir -p .tools
+          curl -fL --retry 3 --retry-delay 2 \
+            -o .tools/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.48.0/xcodegen.zip
+          echo "620c9f0dc10849f94728ab5df52d225ebab8187439dd6fee1925e59e80dff892  .tools/xcodegen.zip" | sha256sum -c -
+          unzip -qo .tools/xcodegen.zip -d .tools
+          find .tools -type f -name xcodegen -exec chmod +x {} \;
+
+      - name: Generate Xcode project and build FinalCam via Xcode 27.3 (iDroid)
+        id: idroid
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0
+        with:
+          toolchain-tag: toolchain-xcode-27.3
+          toolchain-asset: xcode-27.3-trimmed.tar.zst
+          toolchain-extras-asset: xcode-27.3-metal.tar.zst
+          xcode-version: Xcode 27.3
+          timeout: "600"
+          command: |
+            set -eo pipefail
+            export USER=root LOGNAME=root HOME=/var/root
+            cd /work/workspace
+            mkdir -p build/CI
+
+            xcodebuild -version | tee build/CI/xcode-version.txt
+            xcodebuild -showsdks | tee build/CI/xcode-sdks.txt
+
+            XCG="$(find /work/workspace/.tools -type f -name xcodegen -print -quit)"
+            test -n "$XCG"
+            "$XCG" generate --spec project.yml
+            test -d FinalCam.xcodeproj
+
+            echo "=== Building FinalCam (Release, generic/platform=iOS, arm64) ==="
+            xcodebuild build \
+              -project FinalCam.xcodeproj \
+              -scheme FinalCam \
+              -configuration Release \
+              -destination "generic/platform=iOS" \
+              -derivedDataPath /work/workspace/build/DerivedData \
+              -jobs 2 \
+              ARCHS=arm64 \
+              ONLY_ACTIVE_ARCH=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              ENABLE_BITCODE=NO \
+              > /work/workspace/build/CI/build.log 2>&1 || {
+                echo "=== XCODEBUILD ERRORS ==="
+                grep -nE "error:|BUILD FAILED|fatal error:" /work/workspace/build/CI/build.log | head -n 200 || true
+                echo "=== BUILD LOG TAIL ==="
+                tail -n 160 /work/workspace/build/CI/build.log || true
+                exit 65
+              }
+
+            echo "=== Compiling Unit Tests (Debug, generic/platform=iOS Simulator) ==="
+            xcodebuild build-for-testing \
+              -project FinalCam.xcodeproj \
+              -scheme FinalCam \
+              -configuration Debug \
+              -destination "generic/platform=iOS Simulator" \
+              -derivedDataPath /work/workspace/build/DerivedDataTests \
+              -jobs 2 \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              > /work/workspace/build/CI/test-build.log 2>&1 || {
+                echo "=== TEST BUILD ERRORS ==="
+                grep -nE "error:|BUILD FAILED|fatal error:" /work/workspace/build/CI/test-build.log | head -n 200 || true
+                tail -n 120 /work/workspace/build/CI/test-build.log || true
+                exit 65
+              }
+
+            grep -E "warning:" /work/workspace/build/CI/build.log | head -n 100 || true
+            tail -n 30 /work/workspace/build/CI/build.log
+
+      - name: Clean up iDroid workspace mount
+        if: always() && steps.idroid.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.idroid.outputs.cleanup }}
+        run: bash "$CLEANUP"
+
+      - name: Validate app bundle and package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/FinalCam.app"
+          test -d "$APP_PATH" || { echo "ERROR: Missing $APP_PATH"; exit 1; }
+          test -s "$APP_PATH/FinalCam" || { echo "ERROR: Missing app executable"; exit 1; }
+
+          file "$APP_PATH/FinalCam" | tee build/CI/binary-info.txt
+          grep -qi arm64 build/CI/binary-info.txt || { echo "ERROR: arm64 executable not found"; exit 1; }
+
+          python3 -c '
+          import plistlib, sys
+          p = plistlib.load(open(sys.argv[1], "rb"))
+          bid = p.get("CFBundleIdentifier")
+          print("Bundle ID:", bid)
+          print("Display Name:", p.get("CFBundleDisplayName"))
+          assert bid == "com.mindgrind.freshcam", f"Unexpected Bundle ID: {bid}"
+          ' "$APP_PATH/Info.plist"
+
+          rm -rf dist
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/FinalCam.app
+          (cd dist && zip -qry FinalCam-unsigned.ipa Payload)
+          unzip -t dist/FinalCam-unsigned.ipa | tail -n 10
+          (cd dist && sha256sum FinalCam-unsigned.ipa > FinalCam-unsigned.ipa.sha256)
+          (cd dist && sha256sum -c FinalCam-unsigned.ipa.sha256)
+
+      - name: Upload CI logs and unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FinalCam-CI-Artifacts
+          path: |
+            build/CI/
+            dist/FinalCam-unsigned.ipa
+            dist/FinalCam-unsigned.ipa.sha256
+          retention-days: 14

@@ -1,0 +1,101 @@
+@preconcurrency import AVFoundation
+import CameraEngine
+import Foundation
+import Observation
+import SharedCore
+import UIKit
+
+/// Main-actor view model coordinating `CameraSessionActor` and `PhotoLibraryService`.
+@MainActor
+@Observable
+public final class CameraViewModel {
+    public let sessionActor: CameraSessionActor
+    public let libraryService: PhotoLibraryService
+
+    public private(set) var sessionState: CameraSessionState = .idle
+    public private(set) var activePosition: CameraPosition = .back
+    public private(set) var isCapturing: Bool = false
+    public private(set) var isSwitchingCamera: Bool = false
+    public private(set) var showShutterFlash: Bool = false
+    public private(set) var latestThumbnail: UIImage?
+    public private(set) var errorBanner: String?
+
+    public var captureSession: AVCaptureSession {
+        sessionActor.session
+    }
+
+    public init(
+        sessionActor: CameraSessionActor = CameraSessionActor(),
+        libraryService: PhotoLibraryService = PhotoLibraryService()
+    ) {
+        self.sessionActor = sessionActor
+        self.libraryService = libraryService
+    }
+
+    public func start() async {
+        errorBanner = nil
+        do {
+            let nextState = try await sessionActor.startSession(position: activePosition)
+            sessionState = nextState
+            await refreshLatestThumbnail()
+        } catch {
+            sessionState = .failed(message: error.localizedDescription)
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func stop() async {
+        sessionState = await sessionActor.stopSession()
+    }
+
+    public func toggleCamera() async {
+        guard !isSwitchingCamera, !isCapturing else { return }
+        isSwitchingCamera = true
+        errorBanner = nil
+        defer { isSwitchingCamera = false }
+
+        do {
+            let nextState = try await sessionActor.toggleCameraPosition()
+            sessionState = nextState
+            activePosition = await sessionActor.currentPosition
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func capturePhoto() async {
+        guard !isCapturing, !isSwitchingCamera else { return }
+        isCapturing = true
+        errorBanner = nil
+        defer { isCapturing = false }
+
+        triggerShutterFlash()
+
+        do {
+            let payload = try await sessionActor.capturePhoto()
+            if let previewImage = UIImage(data: payload.data) {
+                latestThumbnail = previewImage
+            }
+            _ = try await libraryService.saveCapturedPhoto(payload)
+            await refreshLatestThumbnail()
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func refreshLatestThumbnail() async {
+        let recent = await libraryService.fetchRecentAssets(limit: 1)
+        guard let first = recent.first else { return }
+        if let thumb = await libraryService.loadImage(for: first.id, targetSize: CGSize(width: 160, height: 160)) {
+            latestThumbnail = thumb
+        }
+    }
+
+    private func triggerShutterFlash() {
+        showShutterFlash = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(90))
+            self?.showShutterFlash = false
+        }
+    }
+}

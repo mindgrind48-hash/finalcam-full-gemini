@@ -1,0 +1,24 @@
+# Xcode & macOS
+.DS_Store
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcresult
+xcuserdata/
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Local artifacts & downloaded Core ML weights
+*.mlpackage/
+*.mlmodelc/
+artifacts/
