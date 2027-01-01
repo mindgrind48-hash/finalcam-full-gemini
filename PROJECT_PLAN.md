@@ -71,8 +71,8 @@
 - **Batch 5.2:** Simultaneous RAW+HEIF capture, EXIF/MakerNote/TIFF/DNG metadata inspector, and automated format-verification tests confirming real container UTI, pixel format, bit depth, and color space (zero fake RAW labels).
 - **Acceptance Criteria:** Actual output files verified by UTI, dimensions, bit depth, and metadata tags.
 
-### Phase 6 — Image Processing Engine (Metal + Core Image + Accelerate)
-- **Batch 6.1:** Natural color pipeline in linear/Display P3 working space (exposure, tone-mapped highlights/shadows, white balance, micro-contrast).
+### Phase 6 — Image Processing Engine (Metal + Core Image + Accelerate) [COMPLETED — Batch 6.1]
+- **Batch 6.1 [COMPLETED]:** `ImageProcessing` framework target (`ImageEditRecipe`, `ProcessingPreset`, Metal-backed Display P3 `ImageProcessingActor` covering exposure, highlights/shadows, natural WB, contrast/vibrance, noise reduction, texture-protected skin smoothing, restrained sharpening, organic film grain), non-destructive Look preset wiring in `CameraViewModel`/`RootShellView`, and `ImageProcessingTests`.
 - **Batch 6.2:** Edge-aware sharpening, luminance/chroma noise reduction, subtle optical film grain, and frequency-separation skin smoothing with pore/hair texture protection.
 - **Acceptance Criteria:** Metal shaders compile cleanly; deterministic unit tests validate non-clipping tone curves, texture preservation, and zero plastic skin over-smoothing.
 

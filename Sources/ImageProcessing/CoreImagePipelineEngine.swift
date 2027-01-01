@@ -1,0 +1,199 @@
+@preconcurrency import CoreImage
+@preconcurrency import CoreImage.CIFilterBuiltins
+import CoreGraphics
+import Foundation
+import Metal
+import SharedCore
+
+/// Actor encapsulating a Metal-backed Core Image rendering pipeline for non-destructive
+/// natural color, tone, sharpening, noise reduction, film grain, and texture-protected skin smoothing.
+public actor ImageProcessingActor {
+    private let ciContext: CIContext
+    private let displayP3ColorSpace: CGColorSpace
+
+    public init() {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        self.displayP3ColorSpace = p3
+
+        let options: [CIContextOption: Any] = [
+            .workingColorSpace: p3,
+            .outputColorSpace: p3,
+            .cacheIntermediates: false
+        ]
+
+        if let metalDevice = MTLCreateSystemDefaultDevice() {
+            self.ciContext = CIContext(mtlDevice: metalDevice, options: options)
+        } else {
+            self.ciContext = CIContext(options: options)
+        }
+    }
+
+    /// Applies a non-destructive `ImageEditRecipe` filter graph to a `CIImage` without mutating the source.
+    public func apply(recipe rawRecipe: ImageEditRecipe, to sourceImage: CIImage) -> CIImage {
+        let recipe = rawRecipe.clamped()
+        if recipe.isIdentity {
+            return sourceImage
+        }
+
+        let extent = sourceImage.extent
+        var image = sourceImage
+
+        // 1. Exposure adjustment
+        if abs(recipe.exposureEV) >= 0.001 {
+            let exposure = CIFilter.exposureAdjust()
+            exposure.inputImage = image
+            exposure.ev = Float(recipe.exposureEV)
+            if let out = exposure.outputImage { image = out }
+        }
+
+        // 2. Highlights & Shadows recovery
+        if abs(recipe.highlights) >= 0.001 || abs(recipe.shadows) >= 0.001 {
+            let hs = CIFilter.highlightShadowAdjust()
+            hs.inputImage = image
+            // Core Image highlightAmount: 1.0 = neutral, lower values recover highlights.
+            let mappedHighlight = max(0.0, min(1.0, 1.0 + min(0.0, recipe.highlights * 0.75)))
+            hs.highlightAmount = Float(mappedHighlight)
+            hs.shadowAmount = Float(recipe.shadows * 0.65)
+            if let out = hs.outputImage { image = out }
+        }
+
+        // 3. Natural White Balance (Temperature & Tint)
+        if abs(recipe.warmthKelvinShift) >= 0.5 || abs(recipe.tintShift) >= 0.05 {
+            let temp = CIFilter.temperatureAndTint()
+            temp.inputImage = image
+            temp.neutral = CIVector(x: 6500.0, y: 0.0)
+            temp.targetNeutral = CIVector(
+                x: CGFloat(6500.0 - recipe.warmthKelvinShift),
+                y: CGFloat(-recipe.tintShift)
+            )
+            if let out = temp.outputImage { image = out }
+        }
+
+        // 4. Contrast & Skin-Safe Vibrance
+        if abs(recipe.contrast - 1.0) >= 0.001 {
+            let controls = CIFilter.colorControls()
+            controls.inputImage = image
+            controls.contrast = Float(recipe.contrast)
+            if let out = controls.outputImage { image = out }
+        }
+
+        if abs(recipe.vibrance) >= 0.001 {
+            let vib = CIFilter.vibrance()
+            vib.inputImage = image
+            vib.amount = Float(recipe.vibrance * 0.8)
+            if let out = vib.outputImage { image = out }
+        }
+
+        // 5. Luminance Noise Reduction (before sharpening)
+        if recipe.noiseReduction >= 0.001 {
+            let nr = CIFilter.noiseReduction()
+            nr.inputImage = image
+            nr.noiseLevel = Float(recipe.noiseReduction * 0.04)
+            nr.sharpness = 0.45
+            if let out = nr.outputImage { image = out }
+        }
+
+        // 6. Texture-Protected Skin Smoothing (low-frequency softening while preserving pores/hair)
+        if recipe.skinSmoothing >= 0.001 {
+            let effectiveBlend = recipe.skinSmoothing * (1.0 - recipe.textureProtection * 0.72)
+            if effectiveBlend > 0.005 {
+                let blur = CIFilter.gaussianBlur()
+                blur.inputImage = image.clampedToExtent()
+                blur.radius = Float(1.5 + recipe.skinSmoothing * 3.5)
+                if let softened = blur.outputImage?.cropped(to: extent) {
+                    let dissolve = CIFilter.dissolveTransition()
+                    dissolve.inputImage = image
+                    dissolve.targetImage = softened
+                    dissolve.time = Float(min(max(effectiveBlend, 0.0), 0.45))
+                    if let blended = dissolve.outputImage?.cropped(to: extent) {
+                        image = blended
+                    }
+                }
+            }
+        }
+
+        // 7. Restrained Natural Sharpening (small radius to avoid halos)
+        if recipe.sharpening >= 0.001 {
+            let sharp = CIFilter.unsharpMask()
+            sharp.inputImage = image
+            sharp.radius = 1.2
+            sharp.intensity = Float(recipe.sharpening * 0.55)
+            if let out = sharp.outputImage { image = out }
+        }
+
+        // 8. Subtle Organic Film Grain
+        if recipe.filmGrain >= 0.001 {
+            image = applyOrganicFilmGrain(to: image, extent: extent, amount: recipe.filmGrain)
+        }
+
+        return image.cropped(to: extent)
+    }
+
+    /// Renders a processed `CGImage` off the main thread, optionally downscaling to `maxDimension` for fast preview.
+    public func renderCGImage(
+        from imageData: Data,
+        recipe: ImageEditRecipe,
+        maxDimension: CGFloat? = nil
+    ) -> CGImage? {
+        guard var ciImage = CIImage(data: imageData, options: [.applyOrientationProperty: true]) else {
+            return nil
+        }
+
+        if let maxDimension, maxDimension > 0 {
+            let longest = max(ciImage.extent.width, ciImage.extent.height)
+            if longest > maxDimension {
+                let scale = maxDimension / longest
+                ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            }
+        }
+
+        let processed = apply(recipe: recipe, to: ciImage)
+        return ciContext.createCGImage(processed, from: processed.extent)
+    }
+
+    /// Exports non-destructively processed JPEG bytes from original photo data without modifying the original.
+    public func renderJPEGData(
+        from imageData: Data,
+        recipe: ImageEditRecipe,
+        compressionQuality: Double = 0.92
+    ) -> Data? {
+        guard let ciImage = CIImage(data: imageData, options: [.applyOrientationProperty: true]) else {
+            return nil
+        }
+        let processed = apply(recipe: recipe, to: ciImage)
+        let quality = min(max(compressionQuality, 0.5), 1.0)
+        return ciContext.jpegRepresentation(
+            of: processed,
+            colorSpace: displayP3ColorSpace,
+            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]
+        )
+    }
+
+    private func applyOrganicFilmGrain(to image: CIImage, extent: CGRect, amount: Double) -> CIImage {
+        let noise = CIFilter.randomGenerator()
+        guard let rawNoise = noise.outputImage?.cropped(to: extent) else {
+            return image
+        }
+
+        let mono = CIFilter.colorControls()
+        mono.inputImage = rawNoise
+        mono.saturation = 0.0
+        mono.contrast = 1.15
+        guard let monoNoise = mono.outputImage else {
+            return image
+        }
+
+        let alpha = CGFloat(min(max(amount * 0.09, 0.0), 0.12))
+        let alphaMatrix = CIFilter.colorMatrix()
+        alphaMatrix.inputImage = monoNoise
+        alphaMatrix.aVector = CIVector(x: 0, y: 0, z: 0, w: alpha)
+        guard let translucentGrain = alphaMatrix.outputImage else {
+            return image
+        }
+
+        let blend = CIFilter.softLightBlendMode()
+        blend.inputImage = translucentGrain
+        blend.backgroundImage = image
+        return blend.outputImage?.cropped(to: extent) ?? image
+    }
+}

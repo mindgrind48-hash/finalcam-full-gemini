@@ -1,54 +1,60 @@
-FinalCam — Complete Project File Manifest (Phase 5 Complete: Photo Formats — HEIF, JPEG, Bayer RAW & Apple ProRAW)
-Total project files (excluding MANIFEST.txt and SHA256SUMS.txt): 51
-
-.github/workflows/ios-ci.yml (7056 bytes)
-.gitignore (281 bytes)
-LICENSE (1078 bytes)
-PROJECT_PLAN.md (12051 bytes)
-PROJECT_PROGRESS.md (4539 bytes)
-Sources/CameraEngine/CameraCapabilities.swift (8895 bytes)
-Sources/CameraEngine/CameraDiscoveryService.swift (15454 bytes)
-Sources/CameraEngine/CameraSessionActor.swift (40187 bytes)
-Sources/CameraEngine/CameraTypes.swift (1475 bytes)
-Sources/CameraEngine/CaptureOptions.swift (5310 bytes)
-Sources/CameraEngine/ExposureController.swift (6005 bytes)
-Sources/CameraEngine/FocusController.swift (734 bytes)
-Sources/CameraEngine/FrontCameraCapabilities.swift (2154 bytes)
-Sources/CameraEngine/PhotoCaptureDelegate.swift (2761 bytes)
-Sources/CameraEngine/PhotoFormatOption.swift (4430 bytes)
-Sources/CameraEngine/VideoConfiguration.swift (5115 bytes)
-Sources/CameraEngine/VideoRecordingDelegate.swift (1940 bytes)
-Sources/CameraEngine/ZoomController.swift (2126 bytes)
-Sources/FinalCam/App/FinalCamApp.swift (288 bytes)
-Sources/FinalCam/Camera/CameraPreviewView.swift (4293 bytes)
-Sources/FinalCam/Camera/CameraViewModel.swift (23282 bytes)
-Sources/FinalCam/Gallery/BasicGalleryView.swift (4396 bytes)
-Sources/FinalCam/Gallery/PhotoLibraryService.swift (8210 bytes)
-Sources/FinalCam/Permissions/PermissionGateView.swift (4387 bytes)
-Sources/FinalCam/Permissions/PermissionManager.swift (4077 bytes)
-Sources/FinalCam/Resources/Info.plist (1671 bytes)
-Sources/FinalCam/Views/RootShellView.swift (37342 bytes)
-Sources/FinalCam/Views/ViewfinderOverlays.swift (3205 bytes)
-Sources/SharedCore/AppLogger.swift (650 bytes)
-Sources/SharedCore/CameraError.swift (1504 bytes)
-Sources/SharedCore/ThermalPolicy.swift (2048 bytes)
-THIRD_PARTY_NOTICES.md (1707 bytes)
-Tests/FinalCamTests/CameraCaptureOptionsTests.swift (2010 bytes)
-Tests/FinalCamTests/CameraDiscoveryTests.swift (3345 bytes)
-Tests/FinalCamTests/CameraEngineTests.swift (1419 bytes)
-Tests/FinalCamTests/CameraExposureTests.swift (2254 bytes)
-Tests/FinalCamTests/CameraFocusTests.swift (1396 bytes)
-Tests/FinalCamTests/CameraFrontCapabilitiesTests.swift (1231 bytes)
-Tests/FinalCamTests/CameraVideoTests.swift (1517 bytes)
-Tests/FinalCamTests/CameraZoomTests.swift (2020 bytes)
-Tests/FinalCamTests/PermissionManagerTests.swift (1903 bytes)
-Tests/FinalCamTests/PhotoFormatTests.swift (2949 bytes)
-Tests/FinalCamTests/SharedCoreTests.swift (1710 bytes)
-docs/ARCHITECTURE.md (7660 bytes)
-docs/DATA_MODELS.md (8034 bytes)
-docs/MODEL_LICENSING_AUDIT.md (6144 bytes)
-docs/PHASE1_RESEARCH.md (14406 bytes)
-docs/POWERSHELL_GITHUB_GUIDE.md (1709 bytes)
-docs/PRODUCT_SPEC.md (7330 bytes)
-docs/TESTING_PLAN.md (5959 bytes)
-project.yml (3098 bytes)
+.github/workflows/ios-ci.yml
+.gitignore
+LICENSE
+PROJECT_PLAN.md
+PROJECT_PROGRESS.md
+Sources/CameraEngine/CameraCapabilities.swift
+Sources/CameraEngine/CameraDiscoveryService.swift
+Sources/CameraEngine/CameraSessionActor.swift
+Sources/CameraEngine/CameraTypes.swift
+Sources/CameraEngine/CaptureOptions.swift
+Sources/CameraEngine/ExposureController.swift
+Sources/CameraEngine/FocusController.swift
+Sources/CameraEngine/FrontCameraCapabilities.swift
+Sources/CameraEngine/PhotoCaptureDelegate.swift
+Sources/CameraEngine/PhotoFormatOption.swift
+Sources/CameraEngine/VideoConfiguration.swift
+Sources/CameraEngine/VideoRecordingDelegate.swift
+Sources/CameraEngine/ZoomController.swift
+Sources/FinalCam/App/FinalCamApp.swift
+Sources/FinalCam/Camera/CameraPreviewView.swift
+Sources/FinalCam/Camera/CameraViewModel.swift
+Sources/FinalCam/Gallery/BasicGalleryView.swift
+Sources/FinalCam/Gallery/PhotoLibraryService.swift
+Sources/FinalCam/Permissions/PermissionGateView.swift
+Sources/FinalCam/Permissions/PermissionManager.swift
+Sources/FinalCam/Resources/Info.plist
+Sources/FinalCam/Views/RootShellView.swift
+Sources/FinalCam/Views/ViewfinderOverlays.swift
+Sources/ImageProcessing/CoreImagePipelineEngine.swift
+Sources/ImageProcessing/ImageEditRecipe.swift
+Sources/ImageProcessing/ProcessingPreset.swift
+Sources/SharedCore/AppLogger.swift
+Sources/SharedCore/CameraError.swift
+Sources/SharedCore/ThermalPolicy.swift
+THIRD_PARTY_NOTICES.md
+Tests/FinalCamTests/CameraCaptureOptionsTests.swift
+Tests/FinalCamTests/CameraDiscoveryTests.swift
+Tests/FinalCamTests/CameraEngineTests.swift
+Tests/FinalCamTests/CameraExposureTests.swift
+Tests/FinalCamTests/CameraFocusTests.swift
+Tests/FinalCamTests/CameraFrontCapabilitiesTests.swift
+Tests/FinalCamTests/CameraVideoTests.swift
+Tests/FinalCamTests/CameraZoomTests.swift
+Tests/FinalCamTests/ImageProcessingTests.swift
+Tests/FinalCamTests/PermissionManagerTests.swift
+Tests/FinalCamTests/PhotoFormatTests.swift
+Tests/FinalCamTests/SharedCoreTests.swift
+docs/ARCHITECTURE.md
+docs/DATA_MODELS.md
+docs/MODEL_LICENSING_AUDIT.md
+docs/PHASE1_RESEARCH.md
+docs/POWERSHELL_GITHUB_GUIDE.md
+docs/PRODUCT_SPEC.md
+docs/TESTING_PLAN.md
+project.yml
+user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Build55_Complete_Source_Part1_of3.txt
+user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Build55_Complete_Source_Part2_of3.txt
+user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Build55_Complete_Source_Part3_of3.txt
+user_uploaded_files/ttl=63d/user_uploaded/FinalCam_Latest_Build_Error_Log_2027-01-01.txt
+user_uploaded_files/ttl=63d/user_uploaded/Style3Gallery_CleanMIT-v6_Complete_Source.txt

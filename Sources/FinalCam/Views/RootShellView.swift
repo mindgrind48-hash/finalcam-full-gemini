@@ -1,4 +1,5 @@
 import CameraEngine
+import ImageProcessing
 import SharedCore
 import SwiftUI
 
@@ -406,6 +407,19 @@ public struct RootShellView: View {
             }
             .disabled(formatCaps.supportedFormats.count <= 1 || cameraViewModel.isCapturing)
             .accessibilityLabel("Photo Format \(formatCaps.activeFormat.displayLabel)")
+
+            // Non-destructive look preset selector (Natural / Crisp / Portrait / Filmic)
+            Button {
+                cameraViewModel.cycleLookPreset()
+            } label: {
+                Text(cameraViewModel.activeLookPreset.displayName)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(cameraViewModel.activeLookPreset == .natural ? .white : .yellow)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .accessibilityLabel("Look Preset \(cameraViewModel.activeLookPreset.displayName)")
 
             Button {
                 cameraViewModel.cycleFlash()

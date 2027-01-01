@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import CameraEngine
 import Foundation
+import ImageProcessing
 import Observation
 import SharedCore
 import UIKit
@@ -11,6 +12,7 @@ import UIKit
 public final class CameraViewModel {
     public let sessionActor: CameraSessionActor
     public let libraryService: PhotoLibraryService
+    public let imageProcessor: ImageProcessingActor
 
     public private(set) var sessionState: CameraSessionState = .idle
     public private(set) var activePosition: CameraPosition = .back
@@ -38,6 +40,9 @@ public final class CameraViewModel {
 
     // Verified capture format feedback (Batch 5.1)
     public private(set) var lastVerifiedCaptureFormat: PhotoFormatOption?
+
+    // Non-destructive look preset (Batch 6.1 — originals remain untouched)
+    public private(set) var activeLookPreset: ProcessingPreset = .natural
 
     private var pinchStartDeviceZoom: Double?
     private var reticleHideTask: Task<Void, Never>?
@@ -200,10 +205,12 @@ public final class CameraViewModel {
 
     public init(
         sessionActor: CameraSessionActor = CameraSessionActor(),
-        libraryService: PhotoLibraryService = PhotoLibraryService()
+        libraryService: PhotoLibraryService = PhotoLibraryService(),
+        imageProcessor: ImageProcessingActor = ImageProcessingActor()
     ) {
         self.sessionActor = sessionActor
         self.libraryService = libraryService
+        self.imageProcessor = imageProcessor
     }
 
     public func start() async {
@@ -248,6 +255,17 @@ public final class CameraViewModel {
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    // MARK: - Non-Destructive Look Preset (Batch 6.1)
+
+    public func cycleLookPreset() {
+        let all = ProcessingPreset.allCases
+        guard let idx = all.firstIndex(of: activeLookPreset) else {
+            activeLookPreset = .natural
+            return
+        }
+        activeLookPreset = all[(idx + 1) % all.count]
     }
 
     // MARK: - Capture Mode & Video Controls (Batch 4.7)
@@ -667,10 +685,20 @@ public final class CameraViewModel {
         do {
             let payload = try await sessionActor.capturePhoto(flashMode: activeFlash)
             lastVerifiedCaptureFormat = payload.verifiedFormat
-            if let previewImage = UIImage(data: payload.data) {
+            // Always save the original untouched capture bytes first.
+            _ = try await libraryService.saveCapturedPhoto(payload)
+            if activeLookPreset != .natural,
+               !payload.verifiedFormat.isRawContainer,
+               ProcessInfo.processInfo.thermalState != .critical,
+               let styledCG = await imageProcessor.renderCGImage(
+                   from: payload.data,
+                   recipe: activeLookPreset.recipe,
+                   maxDimension: 320
+               ) {
+                latestThumbnail = UIImage(cgImage: styledCG)
+            } else if let previewImage = UIImage(data: payload.data) {
                 latestThumbnail = previewImage
             }
-            _ = try await libraryService.saveCapturedPhoto(payload)
             await refreshLatestThumbnail()
         } catch {
             errorBanner = error.localizedDescription
