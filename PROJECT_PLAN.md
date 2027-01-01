@@ -118,7 +118,10 @@ All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model
   - **Batch 11.1 (Native Depth Capture) [COMPLETED — Build 18, awaiting CI]:** `DepthCaptureCapabilities.swift`, `DepthCaptureExtractor.swift`, `DepthSidecarStore.swift`, `NativeDepthCaptureTests.swift`.
   - **Batch 11.2 (Depth Processing) [COMPLETED — Build 19, awaiting CI]:** `DepthRefinementKernels.metal`, `JointBilateralDepthRefiner.swift`, `DepthRefocusEngine.swift`, updated `MetalShaderRegistry.swift` & `ImageEditRecipe.swift`, `DepthProcessingTests.swift`.
   - **Batch 11.3 (Eight Optical Bokeh Profiles) [COMPLETED — Build 20, awaiting CI]:** `OpticalBokehProfile.swift`, `OpticalBokehKernels.metal`, `OpticalBokehEngine.swift`, `BokehProfileSelectorView.swift`, updated `MetalShaderRegistry.swift` & `DepthRefocusEngine.swift`, `OpticalBokehTests.swift`.
-- **Phase 12 — Professional Skin Smoothing [PENDING]**
+- **Phase 12 — Professional Skin Smoothing**
+  - **Batch 12.1 (Three-Band Guided Filtering) [COMPLETED — Build 21, awaiting CI]:** `SkinTexture.metal`, `SkinGuidedFilterModels.swift`, `ThreeBandSkinFilterEngine.swift`, updated `MetalShaderRegistry.swift`, `SkinGuidedFilterTests.swift`.
+  - **Batch 12.2 (Facial Landmark Protection) [COMPLETED — Build 22, awaiting CI]:** `FacialLandmarkDetector.swift`, `SkinProtectionMaskGenerator.swift`, `SkinRednessReducer.swift`, `FacialLandmarkProtectionTests.swift`.
+  - **Batch 12.3 [PENDING]:** Skin Processing Integration (Editor controls, comparison, 48 MP parity & thermal/memory tests).
 - **Phase 13 — On-Demand AI Model Downloads & Core ML [PENDING]**
 - **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [PENDING]**
 - **Phase 15 — Pro Viewfinder & Hardware Camera Controls [PENDING]**

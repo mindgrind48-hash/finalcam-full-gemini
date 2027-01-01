@@ -61,6 +61,7 @@ Sources/ImageProcessing/Metal/Shaders/DepthRefinementKernels.metal
 Sources/ImageProcessing/Metal/Shaders/FoundationKernels.metal
 Sources/ImageProcessing/Metal/Shaders/MFSRKernels.metal
 Sources/ImageProcessing/Metal/Shaders/OpticalBokehKernels.metal
+Sources/ImageProcessing/Metal/Shaders/SkinTexture.metal
 Sources/ImageProcessing/Metal/Shaders/ToneMappingKernels.metal
 Sources/ImageProcessing/MultiFrameAlignmentEngine.swift
 Sources/ImageProcessing/PortraitBokehRenderer.swift
@@ -69,6 +70,11 @@ Sources/ImageProcessing/ProcessingPreset.swift
 Sources/ImageProcessing/RAW/BayerDNGReader.swift
 Sources/ImageProcessing/RAW/BayerDemosaicEngine.swift
 Sources/ImageProcessing/RAW/BayerRAWModels.swift
+Sources/ImageProcessing/Skin/FacialLandmarkDetector.swift
+Sources/ImageProcessing/Skin/SkinGuidedFilterModels.swift
+Sources/ImageProcessing/Skin/SkinProtectionMaskGenerator.swift
+Sources/ImageProcessing/Skin/SkinRednessReducer.swift
+Sources/ImageProcessing/Skin/ThreeBandSkinFilterEngine.swift
 Sources/ImageProcessing/ToneMapping/ToneMappingEngine.swift
 Sources/ImageProcessing/ToneMapping/ToneMappingModels.swift
 Sources/ImageProcessing/Vault/CaptureFirstVaultStore.swift
@@ -92,6 +98,7 @@ Tests/FinalCamTests/CameraFrontCapabilitiesTests.swift
 Tests/FinalCamTests/CameraVideoTests.swift
 Tests/FinalCamTests/CameraZoomTests.swift
 Tests/FinalCamTests/DepthProcessingTests.swift
+Tests/FinalCamTests/FacialLandmarkProtectionTests.swift
 Tests/FinalCamTests/HDRNightTests.swift
 Tests/FinalCamTests/HDRVaultAndRoutingTests.swift
 Tests/FinalCamTests/ImageProcessingTests.swift
@@ -105,6 +112,7 @@ Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift
 Tests/FinalCamTests/SharedCoreTests.swift
+Tests/FinalCamTests/SkinGuidedFilterTests.swift
 Tests/FinalCamTests/ToneMappingTests.swift
 docs/ARCHITECTURE.md
 docs/DATA_MODELS.md

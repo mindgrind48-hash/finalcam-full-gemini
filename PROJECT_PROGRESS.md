@@ -1,7 +1,7 @@
 # FinalCam — Project Progress
 
 **Last Updated:** 2027-01-01  
-**Release Version:** `1.0.0` (Build `20`)  
+**Release Version:** `1.0.0` (Build `22`)  
 **Active Repository:** `https://github.com/mindgrind48-hash/finalcam-full-gemini`  
 **Bundle Identifier:** `com.mindgrind.freshcam`  
 **CI Runner & Toolchain:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (`Xcode 27.3`, `iPhoneOS27.3.sdk`, `xcode-27.3-metal.tar.zst`) + `XcodeGen 2.48.0`
@@ -12,26 +12,26 @@
 
 - **Phases 1–9 + Existing Non-Destructive Gallery/Editor:** COMPLETED & preserved intact.
 - **Master Roadmap Phase 10 — Custom Metal Shaders & Advanced HDR Lab (Batches 10.1–10.6, Builds `12`–`17`):** COMPLETED.
-- **Master Roadmap Phase 11 — Hardware Depth & Optical Bokeh (ALL 3 BATCHES COMPLETED):**
-  - **Batch 11.1 (Native Depth Capture — Build `18`, COMPLETED):** `DepthCaptureCapabilities.swift`, `DepthCaptureExtractor.swift`, `DepthSidecarStore.swift`, `NativeDepthCaptureTests.swift`.
-  - **Batch 11.2 (Depth Processing — Build `19`, COMPLETED):** `DepthRefinementKernels.metal`, `JointBilateralDepthRefiner.swift`, `DepthRefocusEngine.swift`, updated `MetalShaderRegistry.swift` & `ImageEditRecipe.swift`, `DepthProcessingTests.swift`.
-  - **Batch 11.3 (Eight Optical Bokeh Profiles — Build `20`, COMPLETED):**
-    1. **Planar & Sonnar Optical PSF Profiles (`Sources/ImageProcessing/Depth/OpticalBokehProfile.swift`, `OpticalBokehKernels.metal`):** Physically parameterized circular double-Gauss disc (`planar`) and center-weighted apodized spherical-aberration disc (`sonnar`).
-    2. **Biotar Swirl & Distagon Hexagonal Profiles (`OpticalBokehProfile.swift`, `OpticalBokehKernels.metal`):** Radially varying tangential cat's-eye optical vignetting (`biotarSwirl`) and 6-blade polygonal iris PSF (`distagonHexagonal`) with configurable blade curvature and rotation.
-    3. **B-Speed Triangular & Cinematic Oval Profiles (`OpticalBokehProfile.swift`, `OpticalBokehKernels.metal`):** 3-blade rounded-triangle cinema iris (`bSpeedTriangular`) and 2.0× vertical anamorphic oval pupil (`cinematicOval`).
-    4. **Cine-Flare Anamorphic & Mirotar Mirror-Ring Profiles (`OpticalBokehProfile.swift`, `OpticalBokehKernels.metal`, `OpticalBokehEngine.swift`):** 1.85× anamorphic oval PSF with directional horizontal specular flare streaks (`cineFlareAnamorphic`) and catadioptric annular mirror-ring PSF with central secondary-mirror obstruction (`mirotarMirrorRing`).
-    5. **Profile Selector, Editor Integration & GPU/CPU Validation (`Sources/FinalCam/Gallery/BokehProfileSelectorView.swift`, `DepthRefocusEngine.swift`, `MetalShaderRegistry.swift`, `Tests/FinalCamTests/OpticalBokehTests.swift`):** Added live-drawn SwiftUI aperture profile selector, backwards-compatible `bokehProfile` persistence in `DepthRefocusEditParameters`, Metal compute kernel `finalcam_optical_bokeh_convolve` + CPU parity fallback, and unit tests verifying energy conservation, radial swirl anisotropy, oval elongation, horizontal flare streaks, mirror-ring central obstruction, and sharp focus preservation.
+- **Master Roadmap Phase 11 — Hardware Depth & Optical Bokeh (Batches 11.1–11.3, Builds `18`–`20`):** COMPLETED.
+- **Master Roadmap Phase 12 — Professional Skin Smoothing:**
+  - **Batch 12.1 (Three-Band Guided Filtering — Build `21`, COMPLETED):** `SkinTexture.metal`, `SkinGuidedFilterModels.swift`, `ThreeBandSkinFilterEngine.swift`, updated `MetalShaderRegistry.swift`, `SkinGuidedFilterTests.swift`.
+  - **Batch 12.2 (Facial Landmark Protection — Build `22`, COMPLETED):**
+    1. **Vision Facial Landmark Detection (`Sources/ImageProcessing/Skin/FacialLandmarkDetector.swift`):** Uses public `VNDetectFaceLandmarksRequest` on `CGImage` and `CVPixelBuffer`, converting Vision's bottom-left coordinates into top-left normalized image-space polygons without assuming a fixed landmark point count.
+    2. **Eye, Eyebrow & Eyelash Protection Masks (`Sources/ImageProcessing/Skin/SkinProtectionMaskGenerator.swift`):** Rasterizes eye and eyebrow landmark polygons with face-scale dilation, upward upper-eyelash bias, and smoothstep feathering (`0.0 = protected`, `1.0 = editable skin`).
+    3. **Lips, Teeth, Hair & Glasses Protection (`SkinProtectionMaskGenerator.swift`):** Combines outer/inner lip polygons with bilinearly resampled `AVSemanticSegmentationMatte` inputs (`hair`, `teeth`, `glasses`) whenever available, reporting active protection sources honestly.
+    4. **Conservative Skin Redness Reduction (`Sources/ImageProcessing/Skin/SkinRednessReducer.swift`):** Reduces localized skin redness in luminance-normalized opponent space with a hard `maxChromaShift` cap and exact Rec.709 luminance preservation, strictly gated by the facial protection mask.
+    5. **Multi-Lighting Alignment & Protection Tests (`Tests/FinalCamTests/FacialLandmarkProtectionTests.swift`):** Verified Vision coordinate mapping, eye/eyebrow/eyelash/lip/hair/teeth/glasses masking, and conservative redness reduction across daylight, warm tungsten, and dim low-key lighting.
 
 ---
 
 ## Current Build & Test Status
 
 - **CI Run #14 (Xcode 27.3, Release iOS App):** **PASSED (`** BUILD SUCCEEDED **`)** for all 5 production targets.
-- **Phase 11 Batch 11.3 (Build `20`) Local Verification:** Passed exact CI `hygiene-audit`, MSL compliance check, 0 missing explicit-module `CoreGraphics`/`CoreVideo` imports, 0 delimiter errors, 0 placeholder tokens across all 92 Swift files + 7 Metal shader files (25 unit-test suites).
-- **GitHub Actions CI for Builds `13`–`20`:** Pending user push to `mindgrind48-hash/finalcam-full-gemini` (`main`; Build 12 pushed as `2f0a7f2`).
+- **Phase 12 Batch 12.2 (Build `22`) Local Verification:** Passed exact CI `hygiene-audit`, MSL compliance check, 0 missing explicit-module `CoreGraphics`/`CoreVideo` imports, 0 delimiter errors, 0 placeholder tokens across all 99 Swift files + 8 Metal shader files (27 unit-test suites).
+- **GitHub Actions CI for Builds `13`–`22`:** Pending user push to `mindgrind48-hash/finalcam-full-gemini` (`main`; Build 12 pushed as `2f0a7f2`).
 
 ---
 
 ## Known Errors / Blockers
 
-- Awaiting GitHub Actions CI run confirmation on `main` for Build `20`.
+- Awaiting GitHub Actions CI run confirmation on `main` for Build `22`.
