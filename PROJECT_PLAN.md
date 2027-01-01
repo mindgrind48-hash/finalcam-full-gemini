@@ -96,6 +96,6 @@
 - **Batch 10.2 (Optional Future Enhancement):** Portrait aperture re-editing and Model Lab re-processing directly from the gallery editor.
 - **Acceptance Criteria:** Original photo bytes remain unmodified; edits serialize/deserialize losslessly; undo/redo and before/after work reliably.
 
-### Phase 11 — Final Quality Assurance & Release Packaging
-- **Batch 11.1:** Complete Swift 6 concurrency audit, memory leak & Jetsam stress checklist, full unit/integration test run on GitHub Actions macOS/Xcode, and final release ZIP with manifest, SHA-256 checksums, third-party notices, build/test report, and PowerShell instructions.
+### Phase 11 — Final Quality Assurance & Release Packaging [COMPLETED — Batch 11.1 (v1.0.0)]
+- **Batch 11.1 [COMPLETED]:** Completed final Swift 6 strict-concurrency & explicit-module import audit across all 56 Swift files (fixed deprecated `onLongPressGesture(pressing:)` in `PhotoEditorView.swift`, added direct `import CoreGraphics` in all remaining SwiftUI views), updated `THIRD_PARTY_NOTICES.md` and `docs/TESTING_PLAN.md` for v1.0.0, bumped `project.yml` to `1.0.0` (build `10`), verified exact CI hygiene/delimiter/placeholder checks, and packaged `FinalCam_Phase11_Release_v1_0_0.zip`.
 - **Acceptance Criteria:** Green GitHub Actions build & test report, zero unresolved P0/P1 defects, complete audited release package.

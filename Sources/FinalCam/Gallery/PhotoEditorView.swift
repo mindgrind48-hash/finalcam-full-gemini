@@ -107,9 +107,9 @@ public struct PhotoEditorView: View {
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .onLongPressGesture(minimumDuration: 0.05, maximumDistance: 40, pressing: { pressing in
+                    .onLongPressGesture(minimumDuration: 0.05, maximumDistance: 40, perform: {}, onPressingChanged: { pressing in
                         isShowingOriginal = pressing
-                    }, perform: {})
+                    })
             } else {
                 ContentUnavailableView(
                     "Unable to Load Photo",

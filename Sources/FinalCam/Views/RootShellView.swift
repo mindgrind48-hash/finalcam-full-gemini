@@ -1,4 +1,5 @@
 import CameraEngine
+import CoreGraphics
 import ImageProcessing
 import SharedCore
 import SwiftUI

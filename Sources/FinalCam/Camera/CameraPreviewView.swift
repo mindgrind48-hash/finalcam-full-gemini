@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import CameraEngine
+import CoreGraphics
 import SwiftUI
 import UIKit
 

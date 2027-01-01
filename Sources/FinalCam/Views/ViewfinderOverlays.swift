@@ -1,4 +1,5 @@
 import CameraEngine
+import CoreGraphics
 import SwiftUI
 
 /// Translucent composition grid overlay (Rule of Thirds or Golden Ratio) drawn inside the active framing rect.
