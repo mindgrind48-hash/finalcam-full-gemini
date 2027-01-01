@@ -25,6 +25,95 @@ public struct ProViewfinderOverlayOptions: Sendable, Equatable, Codable {
     }
 }
 
+/// Visual focus-peaking overlay rendering live Sobel edge-energy highlights over the viewfinder.
+public struct FocusPeakingCanvasOverlay: View {
+    public let peakingMap: FocusPeakingMapResult
+    public let threshold: Float
+    public let tintColor: Color
+
+    public init(
+        peakingMap: FocusPeakingMapResult,
+        threshold: Float = 0.25,
+        tintColor: Color = .cyan
+    ) {
+        self.peakingMap = peakingMap
+        self.threshold = min(max(threshold, 0.05), 0.95)
+        self.tintColor = tintColor
+    }
+
+    public var body: some View {
+        Canvas { context, size in
+            let w = peakingMap.width
+            let h = peakingMap.height
+            guard w > 0, h > 0, peakingMap.edgeEnergy.count == w * h else { return }
+
+            let cellW = size.width / CGFloat(w)
+            let cellH = size.height / CGFloat(h)
+            let dotW = max(cellW * 0.75, 2.0)
+            let dotH = max(cellH * 0.75, 2.0)
+
+            for y in 0..<h {
+                let rowOffset = y * w
+                for x in 0..<w {
+                    let energy = peakingMap.edgeEnergy[rowOffset + x]
+                    if energy >= threshold {
+                        let alpha = min(max(Double((energy - threshold) / max(1.0 - threshold, 0.05)), 0.35), 0.92)
+                        let rect = CGRect(
+                            x: CGFloat(x) * cellW,
+                            y: CGFloat(y) * cellH,
+                            width: dotW,
+                            height: dotH
+                        )
+                        context.fill(Path(ellipseIn: rect), with: .color(tintColor.opacity(alpha)))
+                    }
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Visual zebra overexposure border & stripe warning overlay active when highlight clipping exceeds 1%.
+public struct ZebraClippingBannerOverlay: View {
+    public let snapshot: ViewfinderHistogramSnapshot
+
+    public init(snapshot: ViewfinderHistogramSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    public var body: some View {
+        if snapshot.highlightClippedFraction > 0.01 {
+            Canvas { context, size in
+                let stripeSpacing: CGFloat = 14
+                let borderThickness: CGFloat = 6
+                let clippedOpacity = min(max(Double(snapshot.highlightClippedFraction) * 3.0, 0.28), 0.75)
+
+                var path = Path()
+                var x: CGFloat = -size.height
+                while x < size.width + size.height {
+                    // Top edge diagonal zebra hatch
+                    path.move(to: CGPoint(x: x, y: 0))
+                    path.addLine(to: CGPoint(x: x + borderThickness, y: borderThickness))
+                    // Bottom edge diagonal zebra hatch
+                    path.move(to: CGPoint(x: x, y: size.height - borderThickness))
+                    path.addLine(to: CGPoint(x: x + borderThickness, y: size.height))
+                    x += stripeSpacing
+                }
+                context.stroke(
+                    path,
+                    with: .color(.red.opacity(clippedOpacity)),
+                    lineWidth: 2.5
+                )
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 /// Compact 64-bin live luminance histogram overlay with shadow/highlight clipping indicators.
 public struct LiveHistogramOverlayView: View {
     public let snapshot: ViewfinderHistogramSnapshot

@@ -30,9 +30,13 @@ public actor ImageProcessingActor {
     }
 
     /// Applies a non-destructive `ImageEditRecipe` filter graph to a `CIImage` without mutating the source.
-    public func apply(recipe rawRecipe: ImageEditRecipe, to sourceImage: CIImage) -> CIImage {
+    public func apply(
+        recipe rawRecipe: ImageEditRecipe,
+        to sourceImage: CIImage,
+        customLUT: ParsedCubeLUT? = nil
+    ) -> CIImage {
         let recipe = rawRecipe.clamped()
-        if recipe.isIdentity {
+        if recipe.isIdentity && customLUT == nil {
             return sourceImage
         }
 
@@ -122,9 +126,9 @@ public actor ImageProcessingActor {
             if let out = sharp.outputImage { image = out }
         }
 
-        // 8. Film Look 3D LUT & Warm Highlight Halation (Phase 20)
+        // 8. Film Look 3D LUT & Warm Highlight Halation (Phase 20 + custom .cube LUT)
         if let filmLook = recipe.filmLook, filmLook.isEffectivelyActive {
-            image = FilmLookEngine.apply(to: image, parameters: filmLook)
+            image = FilmLookEngine.apply(to: image, parameters: filmLook, customLUT: customLUT)
         }
 
         // 9. Subtle Organic Film Grain
@@ -145,7 +149,8 @@ public actor ImageProcessingActor {
     public func renderCGImage(
         from imageData: Data,
         recipe: ImageEditRecipe,
-        maxDimension: CGFloat? = nil
+        maxDimension: CGFloat? = nil,
+        customLUT: ParsedCubeLUT? = nil
     ) -> CGImage? {
         let decoded = LinearRAWDecoder.decode(data: imageData, useLinearRAW: recipe.useLinearRAWSource)
         guard var ciImage = decoded.image else {
@@ -160,27 +165,47 @@ public actor ImageProcessingActor {
             }
         }
 
-        let processed = apply(recipe: recipe, to: ciImage)
+        let processed = apply(recipe: recipe, to: ciImage, customLUT: customLUT)
         return ciContext.createCGImage(processed, from: processed.extent)
     }
 
-    /// Exports non-destructively processed JPEG bytes from original photo data without modifying the original.
+    /// Exports non-destructively processed JPEG bytes from original photo data without modifying the original,
+    /// preserving EXIF/TIFF metadata (and optionally stripping GPS for privacy).
     public func renderJPEGData(
         from imageData: Data,
         recipe: ImageEditRecipe,
-        compressionQuality: Double = 0.92
+        compressionQuality: Double = 0.92,
+        customLUT: ParsedCubeLUT? = nil,
+        preserveMetadata: Bool = true,
+        stripGPS: Bool = false
     ) -> Data? {
         let decoded = LinearRAWDecoder.decode(data: imageData, useLinearRAW: recipe.useLinearRAWSource)
         guard let ciImage = decoded.image else {
             return nil
         }
-        let processed = apply(recipe: recipe, to: ciImage)
+        let processed = apply(recipe: recipe, to: ciImage, customLUT: customLUT)
         let quality = min(max(compressionQuality, 0.5), 1.0)
-        return ciContext.jpegRepresentation(
+        guard let rendered = ciContext.jpegRepresentation(
             of: processed,
             colorSpace: displayP3ColorSpace,
             options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
-        )
+        ) else {
+            return nil
+        }
+
+        guard preserveMetadata else {
+            return rendered
+        }
+
+        let sourceMetadata = MetadataPreservationManager.extractMetadata(from: imageData)
+        if sourceMetadata.isEmpty {
+            return rendered
+        }
+        return MetadataPreservationManager.embedMetadata(
+            into: rendered,
+            sourceMetadata: sourceMetadata,
+            stripGPS: stripGPS
+        ) ?? rendered
     }
 
     private func applyOrganicFilmGrain(to image: CIImage, extent: CGRect, amount: Double) -> CIImage {

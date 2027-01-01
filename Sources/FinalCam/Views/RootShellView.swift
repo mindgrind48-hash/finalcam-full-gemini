@@ -111,6 +111,19 @@ public struct RootShellView: View {
                 isNightInPortraitActive: cameraViewModel.isNightInPortraitActive
             )
 
+            if cameraViewModel.proOverlayOptions.showFocusPeaking,
+               let peakingMap = cameraViewModel.liveTelemetry.focusPeaking {
+                FocusPeakingCanvasOverlay(
+                    peakingMap: peakingMap,
+                    threshold: 0.25,
+                    tintColor: .cyan
+                )
+            }
+
+            if cameraViewModel.proOverlayOptions.showZebraStripes {
+                ZebraClippingBannerOverlay(snapshot: cameraViewModel.liveTelemetry.histogram)
+            }
+
             if cameraViewModel.captureMode == .photo {
                 AspectRatioMaskOverlay(aspectRatio: cameraViewModel.aspectRatio)
                     .ignoresSafeArea()

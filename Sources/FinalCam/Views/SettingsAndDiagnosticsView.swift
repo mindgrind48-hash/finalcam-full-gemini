@@ -1,17 +1,24 @@
 import SharedCore
 import SwiftUI
 
-/// Settings and live hardware/memory diagnostics sheet for FinalCam.
+/// Settings and live hardware/memory diagnostics sheet for FinalCam with privacy-safe JSON export.
 public struct SettingsAndDiagnosticsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var settings: FinalCamSettings = .defaults
     @State private var diagnostics: RuntimeDiagnosticsSnapshot = .capture()
+    @State private var recentLogEntries: [DiagnosticLogEntry] = []
+    @State private var privacySafeJSONExport: String = "{}"
     @State private var statusBanner: String?
 
     private let settingsStore: AppSettingsStore
+    private let diagnosticsLog: CameraDiagnosticsLog
 
-    public init(settingsStore: AppSettingsStore = AppSettingsStore()) {
+    public init(
+        settingsStore: AppSettingsStore = AppSettingsStore(),
+        diagnosticsLog: CameraDiagnosticsLog = .shared
+    ) {
         self.settingsStore = settingsStore
+        self.diagnosticsLog = diagnosticsLog
     }
 
     public var body: some View {
@@ -90,9 +97,37 @@ public struct SettingsAndDiagnosticsView: View {
                     )
                     diagnosticRow("Thermal State", diagnostics.thermalStateLabel)
                     diagnosticRow("Low Power Mode", diagnostics.isLowPowerModeEnabled ? "Enabled" : "Off")
+                    diagnosticRow("Logged Events (18 Categories)", "\(recentLogEntries.count)")
 
                     Button("Refresh Diagnostics") {
-                        diagnostics = .capture()
+                        Task { await refreshDiagnostics() }
+                    }
+
+                    ShareLink(
+                        item: privacySafeJSONExport,
+                        subject: Text("FinalCam Privacy-Safe Diagnostics"),
+                        message: Text("GPS coordinates and local file paths are stripped automatically.")
+                    ) {
+                        Label("Export Privacy-Safe Diagnostics JSON", systemImage: "square.and.arrow.up")
+                    }
+                }
+
+                if !recentLogEntries.isEmpty {
+                    Section("Recent Diagnostic Events") {
+                        ForEach(recentLogEntries.suffix(8).reversed()) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(entry.category.rawValue.uppercased())
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.yellow)
+                                    Text(entry.severity.rawValue.uppercased())
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(entry.message)
+                                    .font(.caption)
+                            }
+                        }
                     }
                 }
             }
@@ -106,9 +141,17 @@ public struct SettingsAndDiagnosticsView: View {
             }
             .task {
                 settings = await settingsStore.load()
-                diagnostics = .capture()
+                await refreshDiagnostics()
             }
         }
+    }
+
+    private func refreshDiagnostics() async {
+        diagnostics = .capture()
+        await diagnosticsLog.recordThermalState()
+        await diagnosticsLog.recordMemoryHeadroomCheck()
+        recentLogEntries = await diagnosticsLog.recentEntries(limit: 50)
+        privacySafeJSONExport = await diagnosticsLog.exportPrivacySafeJSONString(runtimeSnapshot: diagnostics)
     }
 
     private func diagnosticRow(_ title: String, _ value: String) -> some View {

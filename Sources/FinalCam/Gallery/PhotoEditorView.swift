@@ -3,6 +3,7 @@ import Foundation
 import ImageProcessing
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Non-destructive photo editor with live Core Image preview, presets, undo/redo history,
 /// press-and-hold Original comparison, JSON sidecar persistence, and Save Edited Copy.
@@ -28,6 +29,17 @@ public struct PhotoEditorView: View {
     @State private var isSaving: Bool = false
     @State private var statusBanner: String?
     @State private var renderTask: Task<Void, Never>?
+    @State private var customLUT: ParsedCubeLUT?
+    @State private var isImportingCubeLUT: Bool = false
+    @State private var stripGPSOnExport: Bool = false
+    private let bokehStore = BokehPreferenceStore()
+    @State private var extendedBokeh: ExtendedBokehParameters = BokehPreferenceStore().load()
+    @State private var burstCandidates: [BurstFrameCandidate] = [
+        BurstFrameCandidate(frameIndex: 0, evOffset: -2.0, sharpnessScore: 0.78, isRecommendedSharpest: false),
+        BurstFrameCandidate(frameIndex: 1, evOffset: 0.0, sharpnessScore: 0.94, isRecommendedSharpest: true),
+        BurstFrameCandidate(frameIndex: 2, evOffset: 1.5, sharpnessScore: 0.85, isRecommendedSharpest: false)
+    ]
+    @State private var selectedBurstReferenceIndex: Int = 1
 
     public init(
         asset: GalleryAssetItem,
@@ -95,6 +107,10 @@ public struct PhotoEditorView: View {
                                 commitWorkingRecipe()
                             }
                         ))
+                        Toggle("Strip GPS Metadata on Export", isOn: $stripGPSOnExport)
+                        Button("Import .cube 3D LUT...") {
+                            isImportingCubeLUT = true
+                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -125,6 +141,13 @@ public struct PhotoEditorView: View {
             }
             .onDisappear {
                 renderTask?.cancel()
+            }
+            .fileImporter(
+                isPresented: $isImportingCubeLUT,
+                allowedContentTypes: [UTType(filenameExtension: "cube") ?? .plainText, .data],
+                allowsMultipleSelection: false
+            ) { result in
+                handleCubeLUTImport(result)
             }
         }
         .preferredColorScheme(.dark)
@@ -238,6 +261,40 @@ public struct PhotoEditorView: View {
                         recipe: $workingRecipe,
                         isShowingOriginal: $isShowingOriginal
                     )
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+
+                // Simulated Optical Bokeh (12-Parameter Vogel Spiral Controls)
+                DisclosureGroup("Simulated Optical Bokeh (12 Controls)") {
+                    ExtendedBokehControlsView(
+                        parameters: $extendedBokeh,
+                        onCommit: {
+                            bokehStore.save(extendedBokeh)
+                            statusBanner = String(
+                                format: "Bokeh updated: ƒ/%.1f • %.0fmm",
+                                extendedBokeh.simulatedApertureFNumber,
+                                extendedBokeh.virtualFocalLengthMM
+                            )
+                        }
+                    )
+                    .padding(.top, 6)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+
+                // Burst Frame Sharpness Picker (Pin Reference Frame)
+                DisclosureGroup("Burst Frame Picker") {
+                    BurstFramePickerView(
+                        candidates: burstCandidates,
+                        selectedReferenceIndex: $selectedBurstReferenceIndex,
+                        onSelectReference: { index in
+                            statusBanner = "Pinned burst frame #\(index + 1) as merge reference."
+                        }
+                    )
+                    .padding(.top, 6)
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
@@ -372,14 +429,15 @@ public struct PhotoEditorView: View {
 
     private func renderPreviewNow(recipe: ImageEditRecipe) async {
         guard let originalData else { return }
-        if recipe.isIdentity {
+        if recipe.isIdentity && customLUT == nil {
             editedPreview = originalPreview
             return
         }
         if let renderedCG = await imageProcessor.renderCGImage(
             from: originalData,
             recipe: recipe,
-            maxDimension: 1400
+            maxDimension: 1400,
+            customLUT: customLUT
         ) {
             editedPreview = UIImage(cgImage: renderedCG)
         }
@@ -396,7 +454,10 @@ public struct PhotoEditorView: View {
             guard let jpegData = await imageProcessor.renderJPEGData(
                 from: originalData,
                 recipe: workingRecipe,
-                compressionQuality: 0.94
+                compressionQuality: 0.94,
+                customLUT: customLUT,
+                preserveMetadata: true,
+                stripGPS: stripGPSOnExport
             ) else {
                 statusBanner = "Could not render edited JPEG."
                 return
@@ -413,6 +474,24 @@ public struct PhotoEditorView: View {
         VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    Button {
+                        isImportingCubeLUT = true
+                    } label: {
+                        Label(customLUT?.title ?? "Import .cube", systemImage: "cube.transparent")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(workingRecipe.filmLook?.preset == .customCube ? .black : .cyan)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(
+                                    workingRecipe.filmLook?.preset == .customCube
+                                        ? Color.cyan
+                                        : Color.cyan.opacity(0.18)
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+
                     ForEach(FilmLookPreset.builtInLooks) { look in
                         let isSelected = (workingRecipe.filmLook?.preset ?? .none) == look
                         Button {
@@ -505,5 +584,34 @@ public struct PhotoEditorView: View {
             }
         }
         .padding(.top, 8)
+    }
+
+    private func handleCubeLUTImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            statusBanner = "LUT import failed: \(error.localizedDescription)"
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let didStart = url.startAccessingSecurityScopedResource()
+            defer {
+                if didStart { url.stopAccessingSecurityScopedResource() }
+            }
+            guard let text = try? String(contentsOf: url, encoding: .utf8),
+                  let parsed = ParsedCubeLUT.parse(
+                    cubeText: text,
+                    fallbackTitle: url.deletingPathExtension().lastPathComponent
+                  ) else {
+                statusBanner = "Invalid or unsupported .cube 3D LUT file."
+                return
+            }
+            customLUT = parsed
+            var look = workingRecipe.filmLook ?? FilmLookParameters()
+            look.preset = .customCube
+            look.intensity = max(look.intensity, 0.85)
+            look.customLUTName = parsed.title
+            workingRecipe.filmLook = look
+            commitWorkingRecipe()
+            statusBanner = "Loaded .cube LUT: \(parsed.title) (\(parsed.dimension)³)"
+        }
     }
 }
