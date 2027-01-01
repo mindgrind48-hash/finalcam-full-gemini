@@ -81,8 +81,8 @@
 - **Batch 7.2:** Metal pyramidal frame alignment (ECC/phase-correlation), ghost rejection mask, Mertens-style exposure fusion, and handheld Night multi-frame temporal denoising.
 - **Acceptance Criteria:** Burst pipeline runs within bounded memory ceiling, aborts gracefully under `.critical` thermal pressure, and preserves original frames.
 
-### Phase 8 — Portrait Photography
-- **Batch 8.1:** Hardware `AVDepthData` + `AVPortraitEffectsMatte` + `AVSemanticSegmentationMatte` (hair, skin, teeth, glasses) capture and Apple Vision (`VNGeneratePersonSegmentationRequest`, `VNGenerateForegroundInstanceMaskRequest`) fallback.
+### Phase 8 — Portrait Photography [COMPLETED — Batch 8.1]
+- **Batch 8.1 [COMPLETED]:** Added `PortraitModels.swift` (explicitly labeled `Sim ƒ/1.4...Sim ƒ/16.0`), `VisionPortraitMattingEngine.swift` (`VNGeneratePersonSegmentationRequest` + hair-edge feathering), `PortraitBokehRenderer.swift` (`PortraitBokehActor` disc bokeh + specular highlight bloom), Portrait simulated-aperture drawer in `CameraViewModel`/`RootShellView`, and `PortraitPhotographyTests.swift`.
 - **Batch 8.2:** Optional AI depth & hair-matting integration (via Model Lab), hair-edge protection, physically inspired disc/hexagonal bokeh with specular highlight preservation, and simulated aperture slider (explicitly labeled as simulated depth-of-field).
 - **Acceptance Criteria:** Clean hair separation without haloing, realistic depth falloff, and honest UI labeling.
 

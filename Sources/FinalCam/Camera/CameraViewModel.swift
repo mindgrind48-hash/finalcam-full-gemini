@@ -14,6 +14,7 @@ public final class CameraViewModel {
     public let libraryService: PhotoLibraryService
     public let imageProcessor: ImageProcessingActor
     public let hdrNightFusionActor: HDRNightFusionActor
+    public let portraitBokehActor: PortraitBokehActor
 
     public private(set) var sessionState: CameraSessionState = .idle
     public private(set) var activePosition: CameraPosition = .back
@@ -48,6 +49,10 @@ public final class CameraViewModel {
     // Multi-frame HDR & Night computational mode (Batch 7.1)
     public private(set) var computationalMode: ComputationalCaptureMode = .standard
     public private(set) var lastFusionSummary: String?
+
+    // Portrait mode & simulated aperture bokeh (Batch 8.1 — physical aperture is fixed)
+    public private(set) var isPortraitModeEnabled: Bool = false
+    public private(set) var portraitConfig: PortraitRenderConfig = PortraitRenderConfig()
 
     private var pinchStartDeviceZoom: Double?
     private var reticleHideTask: Task<Void, Never>?
@@ -212,12 +217,14 @@ public final class CameraViewModel {
         sessionActor: CameraSessionActor = CameraSessionActor(),
         libraryService: PhotoLibraryService = PhotoLibraryService(),
         imageProcessor: ImageProcessingActor = ImageProcessingActor(),
-        hdrNightFusionActor: HDRNightFusionActor = HDRNightFusionActor()
+        hdrNightFusionActor: HDRNightFusionActor = HDRNightFusionActor(),
+        portraitBokehActor: PortraitBokehActor = PortraitBokehActor()
     ) {
         self.sessionActor = sessionActor
         self.libraryService = libraryService
         self.imageProcessor = imageProcessor
         self.hdrNightFusionActor = hdrNightFusionActor
+        self.portraitBokehActor = portraitBokehActor
     }
 
     public func start() async {
@@ -265,6 +272,26 @@ public final class CameraViewModel {
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    // MARK: - Portrait Mode & Simulated Aperture (Batch 8.1)
+
+    public func togglePortraitMode() {
+        guard !isCapturing, !isSwitchingCamera else { return }
+        isPortraitModeEnabled.toggle()
+        if isPortraitModeEnabled && activePhotoFormat.isRawContainer {
+            errorBanner = "Portrait simulated bokeh applies to HEIF/JPEG previews; RAW/ProRAW originals stay untouched."
+        } else {
+            errorBanner = nil
+        }
+    }
+
+    public func setSimulatedAperture(_ fNumber: Double) {
+        portraitConfig = PortraitRenderConfig(
+            simulatedApertureFNumber: fNumber,
+            hairEdgeProtection: portraitConfig.hairEdgeProtection,
+            specularHighlightBoost: portraitConfig.specularHighlightBoost
+        )
     }
 
     // MARK: - HDR & Night Multi-Frame Mode (Batch 7.1)
@@ -725,7 +752,27 @@ public final class CameraViewModel {
                 lastFusionSummary = nil
                 // Always save the original untouched capture bytes first.
                 _ = try await libraryService.saveCapturedPhoto(payload)
-                if activeLookPreset != .natural,
+                if isPortraitModeEnabled,
+                   !payload.verifiedFormat.isRawContainer,
+                   ProcessInfo.processInfo.thermalState != .critical,
+                   let portraitOutput = await portraitBokehActor.renderPortrait(
+                       from: payload.data,
+                       config: portraitConfig
+                   ),
+                   portraitOutput.didDetectForegroundSubject {
+                    let portraitPayload = CapturedPhotoPayload(
+                        data: portraitOutput.jpegData,
+                        fileExtension: "jpg",
+                        isMirrored: payload.isMirrored,
+                        capturedAt: Date(),
+                        verifiedFormat: .jpeg,
+                        isRawPhoto: false
+                    )
+                    _ = try await libraryService.saveCapturedPhoto(portraitPayload)
+                    if let portraitThumb = UIImage(data: portraitOutput.jpegData) {
+                        latestThumbnail = portraitThumb
+                    }
+                } else if activeLookPreset != .natural,
                    !payload.verifiedFormat.isRawContainer,
                    ProcessInfo.processInfo.thermalState != .critical,
                    let styledCG = await imageProcessor.renderCGImage(

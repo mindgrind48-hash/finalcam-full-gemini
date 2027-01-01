@@ -7,6 +7,7 @@ private enum CameraControlDrawer: Equatable {
     case zoom
     case manualFocus
     case exposureAndWB
+    case portrait
 }
 
 /// Root navigation shell gating the live camera viewfinder behind `PermissionManager`.
@@ -136,6 +137,9 @@ public struct RootShellView: View {
                 }
                 if activeDrawer == .exposureAndWB {
                     exposureAndWhiteBalanceDrawer
+                }
+                if activeDrawer == .portrait {
+                    portraitSimulatedApertureDrawer
                 }
                 zoomPresetBar
                 bottomCaptureDock
@@ -748,6 +752,49 @@ public struct RootShellView: View {
         .padding(.bottom, 10)
     }
 
+    private var portraitSimulatedApertureDrawer: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    cameraViewModel.togglePortraitMode()
+                } label: {
+                    Text(cameraViewModel.isPortraitModeEnabled ? "Portrait On" : "Portrait Off")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(cameraViewModel.isPortraitModeEnabled ? .black : .white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(cameraViewModel.isPortraitModeEnabled ? Color.yellow : Color.white.opacity(0.18), in: Capsule())
+                }
+
+                Text(cameraViewModel.portraitConfig.formattedSimulatedAperture)
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.yellow)
+
+                Spacer()
+            }
+
+            Slider(
+                value: Binding(
+                    get: { cameraViewModel.portraitConfig.simulatedApertureFNumber },
+                    set: { cameraViewModel.setSimulatedAperture($0) }
+                ),
+                in: PortraitRenderConfig.minSimulatedFNumber...PortraitRenderConfig.maxSimulatedFNumber
+            )
+            .tint(.yellow)
+            .disabled(!cameraViewModel.isPortraitModeEnabled)
+
+            Text("Simulated aperture (software bokeh — physical lens aperture is fixed)")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
     @ViewBuilder
     private var zoomPresetBar: some View {
         if let caps = cameraViewModel.capabilities {
@@ -810,6 +857,20 @@ public struct RootShellView: View {
                         .background(.black.opacity(0.45), in: Circle())
                 }
                 .accessibilityLabel("Toggle Exposure and White Balance Controls")
+
+                Button {
+                    toggleDrawer(.portrait)
+                } label: {
+                    Text("ƒ")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(
+                            (activeDrawer == .portrait || cameraViewModel.isPortraitModeEnabled)
+                            ? .yellow : .white
+                        )
+                        .frame(width: 34, height: 34)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .accessibilityLabel("Toggle Portrait Simulated Aperture Controls")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)

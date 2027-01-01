@@ -31,7 +31,10 @@ Sources/ImageProcessing/ExposureFusionEngine.swift
 Sources/ImageProcessing/HDRNightModels.swift
 Sources/ImageProcessing/ImageEditRecipe.swift
 Sources/ImageProcessing/MultiFrameAlignmentEngine.swift
+Sources/ImageProcessing/PortraitBokehRenderer.swift
+Sources/ImageProcessing/PortraitModels.swift
 Sources/ImageProcessing/ProcessingPreset.swift
+Sources/ImageProcessing/VisionPortraitMattingEngine.swift
 Sources/SharedCore/AppLogger.swift
 Sources/SharedCore/CameraError.swift
 Sources/SharedCore/ThermalPolicy.swift
@@ -48,6 +51,7 @@ Tests/FinalCamTests/HDRNightTests.swift
 Tests/FinalCamTests/ImageProcessingTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
+Tests/FinalCamTests/PortraitPhotographyTests.swift
 Tests/FinalCamTests/SharedCoreTests.swift
 docs/ARCHITECTURE.md
 docs/DATA_MODELS.md
