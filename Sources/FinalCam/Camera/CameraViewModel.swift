@@ -16,6 +16,7 @@ public final class CameraViewModel {
     public let imageProcessor: ImageProcessingActor
     public let hdrNightFusionActor: HDRNightFusionActor
     public let portraitBokehActor: PortraitBokehActor
+    public let longExposureEngine: HandheldLongExposureEngine
 
     public private(set) var sessionState: CameraSessionState = .idle
     public private(set) var activePosition: CameraPosition = .back
@@ -55,10 +56,32 @@ public final class CameraViewModel {
     public private(set) var isPortraitModeEnabled: Bool = false
     public private(set) var portraitConfig: PortraitRenderConfig = PortraitRenderConfig()
 
+    // Phase 17: Live MotionMeter, Viewfinder Telemetry, Torch, Priority Exposure & Opt-in GPS
+    public let motionMeter: MotionMeterService = MotionMeterService()
+    public let locationProvider: LocationProvider = LocationProvider()
+    public var proOverlayOptions: ProViewfinderOverlayOptions = ProViewfinderOverlayOptions()
+    public private(set) var liveTelemetry: ViewfinderTelemetryPacket = .empty
+    public private(set) var torchLevel: Float = 0.7
+
+    // Phase 18: Process Zero, Handheld Long Exposure, Manual EV Brackets, Portrait 8x & Smart Framing
+    public private(set) var isProcessZeroEnabled: Bool = false
+    public private(set) var isLongExposureEnabled: Bool = false
+    public private(set) var longExposureStyle: LongExposureStyle = .smooth
+    public private(set) var isManualBracketEnabled: Bool = false
+    public var manualBracketEVOffsets: [Float] = [-2.0, 0.0, 1.0]
+    public var pinnedBracketReferenceIndex: Int = 1
+    public private(set) var enableNightInPortrait: Bool = false
+    public private(set) var isPortrait8xActive: Bool = false
+    public private(set) var portrait8xNeedsAIDepth: Bool = false
+    public private(set) var frontResolutionPreset: FrontResolutionPreset = .standard
+    public private(set) var dynamicFramingAspect: DynamicFramingAspect = .portrait4x3
+
     private var pinchStartDeviceZoom: Double?
     private var reticleHideTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
     private var recordingTimerTask: Task<Void, Never>?
+    private var telemetryTask: Task<Void, Never>?
+    private var priorityMeteringTask: Task<Void, Never>?
 
     public var captureSession: AVCaptureSession {
         sessionActor.session
@@ -70,6 +93,30 @@ public final class CameraViewModel {
 
     public var supportsFlash: Bool {
         capabilities?.supportsFlash ?? false
+    }
+
+    public var torchState: TorchState {
+        capabilities?.torch ?? .unavailable
+    }
+
+    public var exposurePriorityMode: ExposurePriorityMode {
+        capabilities?.exposurePriorityMode ?? .auto
+    }
+
+    public var motionTelemetry: MotionTelemetrySnapshot {
+        motionMeter.telemetry
+    }
+
+    public var hudRotationDegrees: Double {
+        motionMeter.telemetry.hudRotationDegrees
+    }
+
+    public var isGeotaggingEnabled: Bool {
+        locationProvider.isGeotaggingEnabled
+    }
+
+    public var hasGPSFix: Bool {
+        locationProvider.latestCoordinate != nil
     }
 
     // MARK: - Photo Format Readouts (Batch 5.1)
@@ -219,13 +266,15 @@ public final class CameraViewModel {
         libraryService: PhotoLibraryService = PhotoLibraryService(),
         imageProcessor: ImageProcessingActor = ImageProcessingActor(),
         hdrNightFusionActor: HDRNightFusionActor = HDRNightFusionActor(),
-        portraitBokehActor: PortraitBokehActor = PortraitBokehActor()
+        portraitBokehActor: PortraitBokehActor = PortraitBokehActor(),
+        longExposureEngine: HandheldLongExposureEngine = HandheldLongExposureEngine()
     ) {
         self.sessionActor = sessionActor
         self.libraryService = libraryService
         self.imageProcessor = imageProcessor
         self.hdrNightFusionActor = hdrNightFusionActor
         self.portraitBokehActor = portraitBokehActor
+        self.longExposureEngine = longExposureEngine
     }
 
     public func start() async {
@@ -238,6 +287,8 @@ public final class CameraViewModel {
             if !supportsFlash {
                 flashPreference = .off
             }
+            motionMeter.start()
+            await startViewfinderTelemetryLoop()
             await refreshLatestThumbnail()
         } catch {
             sessionState = .failed(message: error.localizedDescription)
@@ -248,6 +299,9 @@ public final class CameraViewModel {
     public func stop() async {
         cancelCountdown()
         stopRecordingTimer()
+        stopViewfinderTelemetryLoop()
+        stopPriorityMeteringLoop()
+        motionMeter.stop()
         if isRecordingVideo {
             isRecordingVideo = false
         }
@@ -659,12 +713,199 @@ public final class CameraViewModel {
 
     public func resetAutoExposure() async {
         guard !isSwitchingCamera else { return }
+        stopPriorityMeteringLoop()
         errorBanner = nil
         do {
             capabilities = try await sessionActor.resetAutoExposure()
         } catch {
             errorBanner = error.localizedDescription
         }
+    }
+
+    // MARK: - Phase 17: Torch, Priority Exposure (Tv/Sv), Telemetry & Opt-In GPS
+
+    public func setTorch(enabled: Bool, level: Float? = nil) async {
+        guard !isSwitchingCamera else { return }
+        let targetLevel = level ?? torchLevel
+        torchLevel = min(max(targetLevel, 0.05), 1.0)
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.setTorch(enabled: enabled, level: torchLevel)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func setExposurePriorityMode(_ mode: ExposurePriorityMode) async {
+        guard !isSwitchingCamera else { return }
+        errorBanner = nil
+        do {
+            let exp = exposureCapabilities
+            capabilities = try await sessionActor.setExposurePriorityMode(
+                mode,
+                lockedShutterSeconds: exp.currentDurationSeconds,
+                lockedISO: exp.currentISO
+            )
+            if mode == .shutterPriority || mode == .isoPriority {
+                startPriorityMeteringLoop()
+            } else {
+                stopPriorityMeteringLoop()
+            }
+        } catch {
+            stopPriorityMeteringLoop()
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func syncProOverlayTelemetryConfig() async {
+        let needsSampling = proOverlayOptions.showLiveHistogram
+            || proOverlayOptions.showZebraStripes
+            || proOverlayOptions.showFocusPeaking
+        await sessionActor.updateViewfinderTelemetryConfig(
+            ViewfinderTelemetryConfig(
+                isEnabled: needsSampling,
+                includeFocusPeaking: proOverlayOptions.showFocusPeaking,
+                zebraThreshold: proOverlayOptions.zebraThreshold
+            )
+        )
+    }
+
+    public func setGeotaggingEnabled(_ enabled: Bool) {
+        locationProvider.setGeotaggingEnabled(enabled)
+    }
+
+    public func handleHardwareShutter() {
+        if captureMode == .video {
+            Task { await toggleVideoRecording() }
+        } else {
+            triggerShutter()
+        }
+    }
+
+    // MARK: - Phase 18: Process Zero, Long Exposure, Manual EV Brackets, Portrait 8x & Smart Framing
+
+    public var isNightInPortraitActive: Bool {
+        PortraitZoomRouter.shouldUseNightInPortrait(
+            isPortraitModeEnabled: isPortraitModeEnabled,
+            enableNightInPortrait: enableNightInPortrait,
+            currentISO: exposureCapabilities.currentISO
+        )
+    }
+
+    public func toggleProcessZero() {
+        isProcessZeroEnabled.toggle()
+        if isProcessZeroEnabled {
+            isLongExposureEnabled = false
+            isManualBracketEnabled = false
+            computationalMode = .standard
+        }
+    }
+
+    public func toggleLongExposure() {
+        isLongExposureEnabled.toggle()
+        if isLongExposureEnabled {
+            isProcessZeroEnabled = false
+            isManualBracketEnabled = false
+            computationalMode = .standard
+        }
+    }
+
+    public func cycleLongExposureStyle() {
+        longExposureStyle = (longExposureStyle == .smooth) ? .lightTrails : .smooth
+    }
+
+    public func toggleManualBracket() {
+        isManualBracketEnabled.toggle()
+        if isManualBracketEnabled {
+            isProcessZeroEnabled = false
+            isLongExposureEnabled = false
+        }
+    }
+
+    public func toggleNightInPortrait() {
+        enableNightInPortrait.toggle()
+    }
+
+    public func setPortrait8xZoom() async {
+        guard !isSwitchingCamera, let caps = capabilities else { return }
+        let resolution = PortraitZoomRouter.resolvePortrait8xZoom(
+            baseWideZoomFactor: caps.baseWideZoomFactor,
+            minDeviceZoomFactor: caps.minDeviceZoomFactor,
+            maxDeviceZoomFactor: caps.maxDeviceZoomFactor
+        )
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.setZoomFactor(resolution.targetDeviceZoomFactor)
+            isPortraitModeEnabled = true
+            isPortrait8xActive = resolution.reachedFull8x
+            portrait8xNeedsAIDepth = resolution.requiresAIDepthFallback
+            if resolution.requiresAIDepthFallback {
+                errorBanner = "Portrait 8× (200mm): AI Depth fallback active for background separation."
+            }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func toggleFrontResolutionPreset() async {
+        guard isFrontCameraActive, !isSwitchingCamera else { return }
+        let next: FrontResolutionPreset = (frontResolutionPreset == .standard) ? .mp18Square : .standard
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.setFrontResolutionPreset(next)
+            frontResolutionPreset = next
+            if next == .mp18Square {
+                dynamicFramingAspect = .square1x1
+                aspectRatio = .square
+            }
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func cycleDynamicFramingAspect() {
+        let all = DynamicFramingAspect.allCases
+        if let idx = all.firstIndex(of: dynamicFramingAspect) {
+            dynamicFramingAspect = all[(idx + 1) % all.count]
+        } else {
+            dynamicFramingAspect = .portrait4x3
+        }
+        aspectRatio = dynamicFramingAspect.mappedCropAspectRatio
+    }
+
+    private func startViewfinderTelemetryLoop() async {
+        telemetryTask?.cancel()
+        await syncProOverlayTelemetryConfig()
+        let stream = await sessionActor.makeViewfinderTelemetryStream()
+        telemetryTask = Task { @MainActor [weak self] in
+            for await packet in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.liveTelemetry = packet
+            }
+        }
+    }
+
+    private func stopViewfinderTelemetryLoop() {
+        telemetryTask?.cancel()
+        telemetryTask = nil
+    }
+
+    private func startPriorityMeteringLoop() {
+        priorityMeteringTask?.cancel()
+        priorityMeteringTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, let self else { break }
+                if let updated = await self.sessionActor.stepPriorityExposureMetering() {
+                    self.capabilities = updated
+                }
+            }
+        }
+    }
+
+    private func stopPriorityMeteringLoop() {
+        priorityMeteringTask?.cancel()
+        priorityMeteringTask = nil
     }
 
     public func setWhiteBalance(temperatureKelvin: Float, tint: Float) async {
@@ -736,6 +977,98 @@ public final class CameraViewModel {
 
         triggerShutterFlash()
         let activeFlash = supportsFlash ? flashPreference : .off
+
+        // Phase 18 Mode 1: Process Zero (lowest-processing capture on any active lens)
+        if isProcessZeroEnabled {
+            do {
+                let payload = try await sessionActor.captureProcessZeroPhoto(flashMode: activeFlash)
+                lastVerifiedCaptureFormat = payload.verifiedFormat
+                lastFusionSummary = "Process Zero • \(payload.verifiedFormat.displayLabel)"
+                _ = try await libraryService.saveCapturedPhoto(payload)
+                await refreshLatestThumbnail()
+            } catch {
+                errorBanner = error.localizedDescription
+            }
+            return
+        }
+
+        // Phase 18 Mode 2: Handheld 15-frame Long Exposure (Smooth / Light Trails)
+        if isLongExposureEnabled {
+            do {
+                let config = LongExposureConfig(style: longExposureStyle, targetFrameCount: 15)
+                var burstData: [Data] = []
+                for _ in 0..<config.targetFrameCount {
+                    let frame = try await sessionActor.capturePhoto(flashMode: .off)
+                    burstData.append(frame.data)
+                }
+                let result = try await longExposureEngine.merge(frameDataList: burstData, config: config)
+                let mergedPayload = CapturedPhotoPayload(
+                    data: result.jpegData,
+                    fileExtension: "jpg",
+                    isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
+                    capturedAt: Date(),
+                    verifiedFormat: .jpeg,
+                    isRawPhoto: false
+                )
+                lastVerifiedCaptureFormat = .jpeg
+                lastFusionSummary = String(
+                    format: "Long Exp %@ %d/%d • %.0f ms",
+                    result.style.displayLabel,
+                    result.alignedFrameCount,
+                    result.inputFrameCount,
+                    result.measuredProcessingMilliseconds
+                )
+                if let preview = UIImage(data: result.jpegData) {
+                    latestThumbnail = preview
+                }
+                _ = try await libraryService.saveCapturedPhoto(mergedPayload)
+                await refreshLatestThumbnail()
+            } catch {
+                errorBanner = error.localizedDescription
+            }
+            return
+        }
+
+        // Phase 18 Mode 3: Multi-chunk Manual EV Bracket Capture
+        if isManualBracketEnabled {
+            do {
+                let plan = BracketCapturePlan(
+                    evOffsets: manualBracketEVOffsets,
+                    pinnedReferenceIndex: pinnedBracketReferenceIndex,
+                    isManualEV: true
+                )
+                let bracketResult = try await sessionActor.capturePhotoBracket(plan: plan, flashMode: activeFlash)
+                let framesData = bracketResult.frames.map(\.payload.data)
+                if let fused = await hdrNightFusionActor.fuse(frames: framesData, mode: .hdrBracket) {
+                    let fusedPayload = CapturedPhotoPayload(
+                        data: fused.jpegData,
+                        fileExtension: "jpg",
+                        isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
+                        capturedAt: Date(),
+                        verifiedFormat: .jpeg,
+                        isRawPhoto: false
+                    )
+                    lastVerifiedCaptureFormat = .jpeg
+                    lastFusionSummary = String(
+                        format: "EV Bracket %df (%d chunks) • %.0f ms",
+                        bracketResult.frames.count,
+                        bracketResult.chunkCount,
+                        fused.measuredProcessingMilliseconds
+                    )
+                    if let preview = UIImage(data: fused.jpegData) {
+                        latestThumbnail = preview
+                    }
+                    _ = try await libraryService.saveCapturedPhoto(fusedPayload)
+                    await refreshLatestThumbnail()
+                } else if let ref = bracketResult.pinnedReferenceFrame {
+                    _ = try await libraryService.saveCapturedPhoto(ref.payload)
+                    await refreshLatestThumbnail()
+                }
+            } catch {
+                errorBanner = error.localizedDescription
+            }
+            return
+        }
 
         let bracketPlan = CaptureBracketPlan.plan(
             for: computationalMode,

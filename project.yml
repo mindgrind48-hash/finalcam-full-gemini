@@ -16,7 +16,7 @@ settings:
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "29"
+    CURRENT_PROJECT_VERSION: "32"
 
 targets:
   SharedCore:
@@ -90,6 +90,7 @@ targets:
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: true
         NSCameraUsageDescription: "FinalCam needs camera access to preview and capture photos and videos."
+        NSLocationWhenInUseUsageDescription: "FinalCam optionally embeds GPS coordinates into photo EXIF metadata when you enable geotagging."
         NSMicrophoneUsageDescription: "FinalCam needs microphone access to record audio with video."
         NSPhotoLibraryAddUsageDescription: "FinalCam saves your captured photos and videos to your Photo Library."
         NSPhotoLibraryUsageDescription: "FinalCam reads your Photo Library so you can browse and non-destructively edit your photos."

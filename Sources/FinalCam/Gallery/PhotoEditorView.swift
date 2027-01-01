@@ -192,6 +192,17 @@ public struct PhotoEditorView: View {
                     .padding(.horizontal, 14)
                 }
 
+                // Pro Lab: Style, Skin & Optical Bokeh (Phases 11-14)
+                DisclosureGroup("Pro Lab • Style, Skin & Bokeh") {
+                    AdvancedEditorPanelView(
+                        recipe: $workingRecipe,
+                        isShowingOriginal: $isShowingOriginal
+                    )
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+
                 // Tone & Color Sliders
                 VStack(spacing: 10) {
                     editorSlider(title: "Exposure", value: $workingRecipe.exposureEV, range: -2.0...2.0, format: "%+.2f EV")

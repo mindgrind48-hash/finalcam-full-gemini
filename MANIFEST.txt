@@ -1,12 +1,11 @@
-FinalCam Release 1.0.0 (Build 29 - All 16 Phases Complete) - File Manifest
-Total tracked files: 149
-
 .github/workflows/ios-ci.yml
 .gitignore
 LICENSE
 PROJECT_PLAN.md
 PROJECT_PROGRESS.md
+Sources/CameraEngine/BracketCaptureController.swift
 Sources/CameraEngine/CameraCapabilities.swift
+Sources/CameraEngine/CameraControlBridge.swift
 Sources/CameraEngine/CameraDiscoveryService.swift
 Sources/CameraEngine/CameraSessionActor.swift
 Sources/CameraEngine/CameraTypes.swift
@@ -14,14 +13,20 @@ Sources/CameraEngine/CaptureOptions.swift
 Sources/CameraEngine/DepthCaptureCapabilities.swift
 Sources/CameraEngine/DepthCaptureExtractor.swift
 Sources/CameraEngine/ExposureController.swift
+Sources/CameraEngine/ExposurePriorityController.swift
 Sources/CameraEngine/FocusController.swift
 Sources/CameraEngine/FrontCameraCapabilities.swift
 Sources/CameraEngine/HorizonLevelState.swift
+Sources/CameraEngine/LocationProvider.swift
+Sources/CameraEngine/MotionMeterService.swift
 Sources/CameraEngine/PhotoCaptureDelegate.swift
 Sources/CameraEngine/PhotoFormatOption.swift
+Sources/CameraEngine/PortraitZoomRouter.swift
 Sources/CameraEngine/ProCaptureGuardController.swift
+Sources/CameraEngine/SmartFramingController.swift
 Sources/CameraEngine/VideoConfiguration.swift
 Sources/CameraEngine/VideoRecordingDelegate.swift
+Sources/CameraEngine/ViewfinderFrameSampler.swift
 Sources/CameraEngine/ViewfinderTelemetryAnalyzer.swift
 Sources/CameraEngine/ZoomController.swift
 Sources/FinalCam/App/FinalCamApp.swift
@@ -42,6 +47,7 @@ Sources/FinalCam/Views/ModelLabViewModel.swift
 Sources/FinalCam/Views/ProViewfinderHUDView.swift
 Sources/FinalCam/Views/RootShellView.swift
 Sources/FinalCam/Views/SettingsAndDiagnosticsView.swift
+Sources/FinalCam/Views/ViewfinderFXOverlayView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
 Sources/ImageProcessing/Depth/DepthRefocusEngine.swift
@@ -57,6 +63,7 @@ Sources/ImageProcessing/HDR/AdvancedHDRModels.swift
 Sources/ImageProcessing/HDR/ISO21496GainMapExporter.swift
 Sources/ImageProcessing/HDR/TwoStageHDRFusionEngine.swift
 Sources/ImageProcessing/HDRNightModels.swift
+Sources/ImageProcessing/HandheldLongExposureEngine.swift
 Sources/ImageProcessing/ImageEditRecipe.swift
 Sources/ImageProcessing/MFSR/MFSRAlignmentEngine.swift
 Sources/ImageProcessing/MFSR/MFSRModels.swift
@@ -133,6 +140,8 @@ Tests/FinalCamTests/NonDestructiveEditorTests.swift
 Tests/FinalCamTests/OnDemandModelDownloadTests.swift
 Tests/FinalCamTests/OpticalBokehTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
+Tests/FinalCamTests/Phase17HardwareAndTelemetryTests.swift
+Tests/FinalCamTests/Phase18CaptureModesTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PhotographicStyleTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift

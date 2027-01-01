@@ -1,28 +1,37 @@
 @preconcurrency import AVFoundation
+import AVKit
 import CameraEngine
 import CoreGraphics
 import SwiftUI
 import UIKit
 
 /// Hardware-accelerated `AVCaptureVideoPreviewLayer` hosted in SwiftUI with zero main-thread
-/// pixel copies and accurate layer-to-sensor tap-to-focus / long-press AF/AE lock conversion.
+/// pixel copies, layer-to-sensor tap-to-focus / long-press AF/AE lock conversion, and
+/// `AVCaptureEventInteraction` hardware shutter support (Volume, Camera Control, AirPods).
 public struct CameraPreviewView: UIViewRepresentable {
     public let session: AVCaptureSession
     public let onFocusTap: (@MainActor (NormalizedPoint, CGPoint) -> Void)?
     public let onFocusLock: (@MainActor (NormalizedPoint, CGPoint) -> Void)?
+    public let onHardwareShutter: (@MainActor () -> Void)?
 
     public init(
         session: AVCaptureSession,
         onFocusTap: (@MainActor (NormalizedPoint, CGPoint) -> Void)? = nil,
-        onFocusLock: (@MainActor (NormalizedPoint, CGPoint) -> Void)? = nil
+        onFocusLock: (@MainActor (NormalizedPoint, CGPoint) -> Void)? = nil,
+        onHardwareShutter: (@MainActor () -> Void)? = nil
     ) {
         self.session = session
         self.onFocusTap = onFocusTap
         self.onFocusLock = onFocusLock
+        self.onHardwareShutter = onHardwareShutter
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(onFocusTap: onFocusTap, onFocusLock: onFocusLock)
+        Coordinator(
+            onFocusTap: onFocusTap,
+            onFocusLock: onFocusLock,
+            onHardwareShutter: onHardwareShutter
+        )
     }
 
     public func makeUIView(context: Context) -> PreviewContainerView {
@@ -38,6 +47,14 @@ public struct CameraPreviewView: UIViewRepresentable {
 
         view.addGestureRecognizer(tap)
         view.addGestureRecognizer(longPress)
+
+        let eventInteraction = AVCaptureEventInteraction { [weak coordinator = context.coordinator] event in
+            if event.phase == .ended {
+                coordinator?.handleHardwareShutter()
+            }
+        }
+        view.addInteraction(eventInteraction)
+
         context.coordinator.containerView = view
         return view
     }
@@ -48,6 +65,7 @@ public struct CameraPreviewView: UIViewRepresentable {
         }
         context.coordinator.onFocusTap = onFocusTap
         context.coordinator.onFocusLock = onFocusLock
+        context.coordinator.onHardwareShutter = onHardwareShutter
     }
 
     @MainActor
@@ -55,14 +73,21 @@ public struct CameraPreviewView: UIViewRepresentable {
         weak var containerView: PreviewContainerView?
         var onFocusTap: (@MainActor (NormalizedPoint, CGPoint) -> Void)?
         var onFocusLock: (@MainActor (NormalizedPoint, CGPoint) -> Void)?
+        var onHardwareShutter: (@MainActor () -> Void)?
 
         init(
             onFocusTap: (@MainActor (NormalizedPoint, CGPoint) -> Void)?,
-            onFocusLock: (@MainActor (NormalizedPoint, CGPoint) -> Void)?
+            onFocusLock: (@MainActor (NormalizedPoint, CGPoint) -> Void)?,
+            onHardwareShutter: (@MainActor () -> Void)?
         ) {
             self.onFocusTap = onFocusTap
             self.onFocusLock = onFocusLock
+            self.onHardwareShutter = onHardwareShutter
             super.init()
+        }
+
+        func handleHardwareShutter() {
+            onHardwareShutter?()
         }
 
         @objc func handleTap(_ recognizer: UITapGestureRecognizer) {

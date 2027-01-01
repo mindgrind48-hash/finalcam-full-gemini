@@ -12,11 +12,21 @@ public actor CameraSessionActor {
 
     private let photoOutput = AVCapturePhotoOutput()
     private let movieFileOutput = AVCaptureMovieFileOutput()
+    private let videoDataOutput = AVCaptureVideoDataOutput()
+    private let viewfinderSampler = ViewfinderFrameSampler()
+    private let cameraControlBridge = CameraControlBridge()
+    private var cameraControlStatus: CameraControlBridgeStatus = .unsupported
+    private var torchState: TorchState = .unavailable
+    private var exposurePriorityMode: ExposurePriorityMode = .auto
+    private var lockedPriorityShutterSeconds: Double = 1.0 / 120.0
+    private var lockedPriorityISO: Float = 100.0
     private var activeInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var inFlightDelegates: [Int64: PhotoCaptureDelegate] = [:]
+    private var inFlightBracketDelegates: [Int64: PhotoBracketCaptureDelegate] = [:]
+    private var frontResolutionPreset: FrontResolutionPreset = .standard
     private var activeVideoDelegate: VideoRecordingDelegate?
     private var recordingStartDate: Date?
 
@@ -474,6 +484,9 @@ public actor CameraSessionActor {
         }
 
         currentExposureMode = .customManual
+        exposurePriorityMode = .manual
+        lockedPriorityISO = clampedISO
+        lockedPriorityShutterSeconds = clampedDur
         refreshCapabilitiesSnapshot(overrideISO: clampedISO, overrideDurationSeconds: clampedDur)
         return capabilities
     }
@@ -496,8 +509,164 @@ public actor CameraSessionActor {
         }
 
         currentExposureMode = .continuousAuto
+        exposurePriorityMode = .auto
         refreshCapabilitiesSnapshot(overrideEV: 0.0)
         return capabilities
+    }
+
+    // MARK: - Phase 17: Torch, Priority Exposure (Tv/Sv) & Live Viewfinder Telemetry
+
+    /// Configures continuous rear torch state and intensity (`0.0...1.0`) when supported by the active device.
+    public func setTorch(enabled: Bool, level: Float = 0.7) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+        guard device.hasTorch, device.isTorchAvailable else {
+            torchState = .unavailable
+            throw CameraError.unsupportedFormat(reason: "Continuous torch is not supported on \(device.localizedName).")
+        }
+
+        let clampedLevel = min(max(level.isFinite ? level : 0.7, 0.05), 1.0)
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if enabled {
+                try device.setTorchModeOn(level: clampedLevel)
+                torchState = TorchState(isSupported: true, isEnabled: true, level: clampedLevel)
+            } else {
+                device.torchMode = .off
+                torchState = TorchState(isSupported: true, isEnabled: false, level: 0.0)
+            }
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
+    /// Switches exposure priority mode between `AUTO`, Shutter-Priority (`Tv`), ISO-Priority (`Sv`), and `MAN`.
+    public func setExposurePriorityMode(
+        _ mode: ExposurePriorityMode,
+        lockedShutterSeconds: Double? = nil,
+        lockedISO: Float? = nil
+    ) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        let format = device.activeFormat
+        let minDur = max(0.00001, format.minExposureDuration.seconds.isFinite ? format.minExposureDuration.seconds : 1.0 / 8000.0)
+        let maxDur = max(minDur, format.maxExposureDuration.seconds.isFinite ? format.maxExposureDuration.seconds : 1.0)
+
+        if let lockedShutterSeconds {
+            lockedPriorityShutterSeconds = ExposureController.clampedDuration(
+                lockedShutterSeconds,
+                minSeconds: minDur,
+                maxSeconds: maxDur
+            )
+        } else {
+            let cur = device.exposureDuration.seconds
+            lockedPriorityShutterSeconds = ExposureController.clampedDuration(
+                cur.isFinite && cur > 0 ? cur : 1.0 / 120.0,
+                minSeconds: minDur,
+                maxSeconds: maxDur
+            )
+        }
+
+        if let lockedISO {
+            lockedPriorityISO = ExposureController.clampedISO(lockedISO, minISO: format.minISO, maxISO: format.maxISO)
+        } else {
+            lockedPriorityISO = ExposureController.clampedISO(device.iso, minISO: format.minISO, maxISO: format.maxISO)
+        }
+
+        exposurePriorityMode = mode
+
+        switch mode {
+        case .auto:
+            return try resetAutoExposure()
+        case .manual:
+            return try setCustomExposure(iso: lockedPriorityISO, durationSeconds: lockedPriorityShutterSeconds)
+        case .shutterPriority, .isoPriority:
+            guard device.isExposureModeSupported(.custom) else {
+                exposurePriorityMode = .auto
+                throw CameraError.unsupportedFormat(reason: "\(mode.accessibilityLabel) requires custom exposure support.")
+            }
+            let currentISO = ExposureController.clampedISO(device.iso, minISO: format.minISO, maxISO: format.maxISO)
+            let currentDur = ExposureController.clampedDuration(
+                device.exposureDuration.seconds.isFinite ? device.exposureDuration.seconds : 1.0 / 120.0,
+                minSeconds: minDur,
+                maxSeconds: maxDur
+            )
+            let targetISO = (mode == .isoPriority) ? lockedPriorityISO : currentISO
+            let targetDur = (mode == .shutterPriority) ? lockedPriorityShutterSeconds : currentDur
+            let cmDur = CMTimeMakeWithSeconds(targetDur, preferredTimescale: 1_000_000_000)
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.setExposureModeCustom(duration: cmDur, iso: targetISO, completionHandler: nil)
+            } catch {
+                throw CameraError.configurationFailed(reason: error.localizedDescription)
+            }
+            currentExposureMode = .customManual
+            refreshCapabilitiesSnapshot(overrideISO: targetISO, overrideDurationSeconds: targetDur)
+            return capabilities
+        }
+    }
+
+    /// Executes one closed-loop metering tick in `Tv` or `Sv` priority mode using `device.exposureTargetOffset`.
+    @discardableResult
+    public func stepPriorityExposureMetering() -> CameraCapabilitiesSnapshot? {
+        guard exposurePriorityMode == .shutterPriority || exposurePriorityMode == .isoPriority,
+              let device = activeDevice,
+              device.isExposureModeSupported(.custom) else {
+            return capabilities
+        }
+
+        let format = device.activeFormat
+        let minDur = max(0.00001, format.minExposureDuration.seconds.isFinite ? format.minExposureDuration.seconds : 1.0 / 8000.0)
+        let maxDur = max(minDur, format.maxExposureDuration.seconds.isFinite ? format.maxExposureDuration.seconds : 1.0)
+        let currentDur = ExposureController.clampedDuration(
+            device.exposureDuration.seconds.isFinite ? device.exposureDuration.seconds : lockedPriorityShutterSeconds,
+            minSeconds: minDur,
+            maxSeconds: maxDur
+        )
+
+        let step = ExposurePriorityMath.stepPriorityExposure(
+            mode: exposurePriorityMode,
+            exposureTargetOffset: device.exposureTargetOffset,
+            currentISO: device.iso,
+            currentDurationSeconds: currentDur,
+            lockedShutterSeconds: lockedPriorityShutterSeconds,
+            lockedISO: lockedPriorityISO,
+            minISO: format.minISO,
+            maxISO: format.maxISO,
+            minDurationSeconds: minDur,
+            maxDurationSeconds: maxDur
+        )
+
+        guard step.shouldApply else { return capabilities }
+
+        let cmDur = CMTimeMakeWithSeconds(step.targetDurationSeconds, preferredTimescale: 1_000_000_000)
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.setExposureModeCustom(duration: cmDur, iso: step.targetISO, completionHandler: nil)
+            refreshCapabilitiesSnapshot(overrideISO: step.targetISO, overrideDurationSeconds: step.targetDurationSeconds)
+        } catch {
+            AppLogger.camera.warning("Priority exposure tick failed: \(error.localizedDescription, privacy: .public)")
+        }
+        return capabilities
+    }
+
+    /// Returns a live stream of downsampled histogram, zebra, and optional focus-peaking telemetry packets.
+    public func makeViewfinderTelemetryStream() -> AsyncStream<ViewfinderTelemetryPacket> {
+        viewfinderSampler.makeStream()
+    }
+
+    /// Updates live viewfinder telemetry sampling flags without restarting the capture session.
+    public func updateViewfinderTelemetryConfig(_ config: ViewfinderTelemetryConfig) {
+        viewfinderSampler.updateConfig(config)
     }
 
     /// Locks manual white balance using Kelvin temperature and tint where supported.
@@ -632,6 +801,154 @@ public actor CameraSessionActor {
             self.inFlightDelegates[uniqueID] = delegate
             self.photoOutput.capturePhoto(with: settings, delegate: delegate)
         }
+    }
+
+    // MARK: - Phase 18: Multi-Chunk Bracket Capture, Process Zero & Front Resolution Preset
+
+    /// Captures a single lowest-processing photo ("Process Zero") on any active lens by prioritizing
+    /// speed and disabling deferred/semantic processing where supported.
+    public func captureProcessZeroPhoto(
+        flashMode: FlashPreference = .off,
+        config: ProcessZeroCaptureConfig = ProcessZeroCaptureConfig(isEnabled: true)
+    ) async throws -> CapturedPhotoPayload {
+        guard isConfigured, session.isRunning else {
+            throw CameraError.captureFailed(reason: "Camera session is not running.")
+        }
+
+        let shouldMirror = (currentPosition == .front) && mirrorFrontPhotos
+        configurePhotoConnection(shouldMirror: shouldMirror)
+
+        let (settings, effectiveFormat) = try makePhotoSettings(for: selectedPhotoFormat)
+        let requestedFlash = flashMode.avFlashMode
+        settings.flashMode = photoOutput.supportedFlashModes.contains(requestedFlash) ? requestedFlash : .off
+        if config.preferSpeedPrioritization {
+            settings.photoQualityPrioritization = .speed
+        }
+        let uniqueID = settings.uniqueID
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let delegate = PhotoCaptureDelegate(
+                isMirrored: shouldMirror,
+                requestedFormat: effectiveFormat,
+                continuation: continuation
+            ) { [weak self] finishedID in
+                Task {
+                    await self?.removeDelegate(for: finishedID)
+                }
+            }
+            self.inFlightDelegates[uniqueID] = delegate
+            self.photoOutput.capturePhoto(with: settings, delegate: delegate)
+        }
+    }
+
+    /// Captures a multi-chunk `AVCapturePhotoBracketSettings` burst supporting auto or manual per-frame EV offsets.
+    public func capturePhotoBracket(
+        plan: BracketCapturePlan,
+        flashMode: FlashPreference = .off
+    ) async throws -> BracketCaptureResult {
+        guard isConfigured, session.isRunning, let device = activeDevice else {
+            throw CameraError.captureFailed(reason: "Camera session is not running.")
+        }
+
+        let maxPerChunk = max(1, photoOutput.maxBracketedCapturePhotoCount)
+        let chunks = BracketChunkPlanner.splitIntoChunks(
+            evOffsets: plan.evOffsets,
+            maxPerChunk: maxPerChunk,
+            minEV: device.minExposureTargetBias,
+            maxEV: device.maxExposureTargetBias
+        )
+        guard !chunks.isEmpty else {
+            throw CameraError.captureFailed(reason: "Bracket plan has no exposure offsets.")
+        }
+
+        let shouldMirror = (currentPosition == .front) && mirrorFrontPhotos
+        configurePhotoConnection(shouldMirror: shouldMirror)
+
+        var allFrames: [BracketFramePayload] = []
+        let effectiveFormat: PhotoFormatOption = photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .heif : .jpeg
+        let formatDict: [String: Any] = [
+            AVVideoCodecKey: (effectiveFormat == .heif ? AVVideoCodecType.hevc : AVVideoCodecType.jpeg)
+        ]
+
+        for chunk in chunks {
+            let bracketedSettings = chunk.evOffsets.map { ev in
+                AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: ev)
+            }
+            let settings = AVCapturePhotoBracketSettings(
+                rawPixelFormatType: 0,
+                processedFormat: formatDict,
+                bracketedSettings: bracketedSettings
+            )
+            settings.isLensStabilizationEnabled = photoOutput.isLensStabilizationDuringBracketedCaptureSupported
+            let requestedFlash = flashMode.avFlashMode
+            settings.flashMode = photoOutput.supportedFlashModes.contains(requestedFlash) ? requestedFlash : .off
+            let uniqueID = settings.uniqueID
+
+            let chunkFrames: [BracketFramePayload] = try await withCheckedThrowingContinuation { continuation in
+                let delegate = PhotoBracketCaptureDelegate(
+                    isMirrored: shouldMirror,
+                    requestedFormat: effectiveFormat,
+                    chunkStartIndex: chunk.startIndex,
+                    evOffsets: chunk.evOffsets,
+                    pinnedReferenceIndex: plan.pinnedReferenceIndex,
+                    continuation: continuation
+                ) { [weak self] finishedID in
+                    Task {
+                        await self?.removeBracketDelegate(for: finishedID)
+                    }
+                }
+                self.inFlightBracketDelegates[uniqueID] = delegate
+                self.photoOutput.capturePhoto(with: settings, delegate: delegate)
+            }
+            allFrames.append(contentsOf: chunkFrames)
+        }
+
+        return BracketCaptureResult(
+            frames: allFrames,
+            pinnedReferenceIndex: plan.pinnedReferenceIndex,
+            chunkCount: chunks.count
+        )
+    }
+
+    /// Selects the front-camera resolution preset (including near-square 18 MP when runtime-supported).
+    public func setFrontResolutionPreset(_ preset: FrontResolutionPreset) throws -> CameraCapabilitiesSnapshot? {
+        guard currentPosition == .front, let device = activeDevice else {
+            throw CameraError.unsupportedFormat(reason: "Front resolution preset is only available on the front camera.")
+        }
+        frontResolutionPreset = preset
+        let dims = device.activeFormat.supportedMaxPhotoDimensions
+        if preset == .mp18Square,
+           let squareMax = dims
+            .filter({ dim in
+                let hi = Double(max(dim.width, dim.height))
+                let lo = Double(max(1, min(dim.width, dim.height)))
+                return (hi / lo) <= 1.10
+            })
+            .max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) {
+            photoOutput.maxPhotoDimensions = squareMax
+        } else if let largest = dims.max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) {
+            photoOutput.maxPhotoDimensions = largest
+        }
+        refreshCapabilitiesSnapshot()
+        return capabilities
+    }
+
+    private func configurePhotoConnection(shouldMirror: Bool) {
+        if let connection = photoOutput.connection(with: .video) {
+            if let coordinator = rotationCoordinator {
+                let angle = coordinator.videoRotationAngleForHorizonLevelCapture
+                if connection.isVideoRotationAngleSupported(angle) {
+                    connection.videoRotationAngle = angle
+                }
+            }
+            if connection.isVideoMirroringSupported {
+                connection.isVideoMirrored = shouldMirror
+            }
+        }
+    }
+
+    private func removeBracketDelegate(for uniqueID: Int64) {
+        inFlightBracketDelegates.removeValue(forKey: uniqueID)
     }
 
     private func makePhotoSettings(for format: PhotoFormatOption) throws -> (AVCapturePhotoSettings, PhotoFormatOption) {
@@ -793,7 +1110,14 @@ public actor CameraSessionActor {
             frontCapabilities: baseSnapshot.frontCapabilities,
             captureMode: captureMode,
             video: videoCaps,
-            photoFormats: photoCaps
+            photoFormats: photoCaps,
+            torch: TorchState(
+                isSupported: device.hasTorch && device.isTorchAvailable,
+                isEnabled: device.torchMode == .on,
+                level: device.torchMode == .on ? device.torchLevel : 0.0
+            ),
+            exposurePriorityMode: exposurePriorityMode,
+            cameraControlStatus: cameraControlStatus
         )
     }
 
@@ -921,6 +1245,36 @@ public actor CameraSessionActor {
                 AppLogger.camera.warning("Unable to initialize 1x default zoom: \(error.localizedDescription, privacy: .public)")
             }
         }
+
+        // Attach throttled video data output for live histogram, zebra, and focus-peaking telemetry.
+        if !session.outputs.contains(videoDataOutput) {
+            videoDataOutput.alwaysDiscardsLateVideoFrames = true
+            videoDataOutput.videoSettings = [
+                kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+            ]
+            videoDataOutput.setSampleBufferDelegate(viewfinderSampler, queue: viewfinderSampler.sampleQueue)
+            if session.canAddOutput(videoDataOutput) {
+                session.addOutput(videoDataOutput)
+            }
+        }
+
+        // Attach iOS 18+ hardware Camera Control sliders when supported by the device.
+        cameraControlStatus = cameraControlBridge.attachControls(
+            to: session,
+            device: device,
+            onManualFocusChange: { [weak self] lensPos in
+                Task {
+                    _ = try? await self?.setManualFocus(lensPosition: lensPos)
+                }
+            }
+        )
+
+        torchState = TorchState(
+            isSupported: device.hasTorch && device.isTorchAvailable,
+            isEnabled: device.torchMode == .on,
+            level: device.torchMode == .on ? device.torchLevel : 0.0
+        )
+        exposurePriorityMode = .auto
 
         activeInput = newInput
         activeDevice = device

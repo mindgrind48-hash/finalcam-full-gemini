@@ -186,6 +186,11 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
     // Photo output format capabilities (Batch 5.1)
     public let photoFormats: PhotoFormatCapabilities
 
+    // Pro hardware controls, torch, and priority exposure (Phase 17)
+    public let torch: TorchState
+    public let exposurePriorityMode: ExposurePriorityMode
+    public let cameraControlStatus: CameraControlBridgeStatus
+
     public init(
         activeLens: LensDescriptor,
         availableLenses: [LensDescriptor],
@@ -204,7 +209,10 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
         frontCapabilities: FrontCameraCapabilities? = nil,
         captureMode: CaptureMode = .photo,
         video: VideoCapabilities = VideoCapabilities(),
-        photoFormats: PhotoFormatCapabilities = PhotoFormatCapabilities()
+        photoFormats: PhotoFormatCapabilities = PhotoFormatCapabilities(),
+        torch: TorchState = .unavailable,
+        exposurePriorityMode: ExposurePriorityMode = .auto,
+        cameraControlStatus: CameraControlBridgeStatus = .unsupported
     ) {
         self.activeLens = activeLens
         self.availableLenses = availableLenses
@@ -224,6 +232,9 @@ public struct CameraCapabilitiesSnapshot: Sendable, Equatable {
         self.captureMode = captureMode
         self.video = video
         self.photoFormats = photoFormats
+        self.torch = torch
+        self.exposurePriorityMode = exposurePriorityMode
+        self.cameraControlStatus = cameraControlStatus
     }
 
     /// Converts the active raw `videoZoomFactor` into a user-facing multiplier (1.0 = Main wide lens).

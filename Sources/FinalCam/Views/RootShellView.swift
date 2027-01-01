@@ -20,6 +20,7 @@ public struct RootShellView: View {
     @State private var thermalPolicy: ThermalPolicy = ThermalPolicy.current()
     @State private var isShowingGallery: Bool = false
     @State private var isShowingModelLab: Bool = false
+    @State private var isShowingSettings: Bool = false
     @State private var activeDrawer: CameraControlDrawer? = nil
 
     public init(permissions: PermissionManager) {
@@ -59,6 +60,9 @@ public struct RootShellView: View {
         .sheet(isPresented: $isShowingModelLab) {
             ModelLabView()
         }
+        .sheet(isPresented: $isShowingSettings) {
+            SettingsAndDiagnosticsView()
+        }
     }
 
     private var liveCameraView: some View {
@@ -82,6 +86,9 @@ public struct RootShellView: View {
                             lock: true
                         )
                     }
+                },
+                onHardwareShutter: {
+                    cameraViewModel.handleHardwareShutter()
                 }
             )
             .ignoresSafeArea()
@@ -96,6 +103,13 @@ public struct RootShellView: View {
                     }
             )
 
+            ViewfinderFXOverlayView(
+                preset: cameraViewModel.activeLookPreset,
+                isProcessZeroEnabled: cameraViewModel.isProcessZeroEnabled,
+                isLongExposureEnabled: cameraViewModel.isLongExposureEnabled,
+                isNightInPortraitActive: cameraViewModel.isNightInPortraitActive
+            )
+
             if cameraViewModel.captureMode == .photo {
                 AspectRatioMaskOverlay(aspectRatio: cameraViewModel.aspectRatio)
                     .ignoresSafeArea()
@@ -106,6 +120,11 @@ public struct RootShellView: View {
                 aspectRatio: cameraViewModel.captureMode == .photo ? cameraViewModel.aspectRatio : .sixteenByNine
             )
             .ignoresSafeArea()
+
+            if cameraViewModel.proOverlayOptions.showHorizonLevel {
+                HorizonLevelOverlayView(state: cameraViewModel.motionTelemetry.horizonLevel)
+                    .allowsHitTesting(false)
+            }
 
             if let reticlePoint = cameraViewModel.focusReticlePoint {
                 focusReticleOverlay(at: reticlePoint, locked: cameraViewModel.isFocusReticleLocked)
@@ -231,7 +250,17 @@ public struct RootShellView: View {
                         .padding(.vertical, 6)
                         .background(.black.opacity(0.55), in: Capsule())
                 }
-                .accessibilityLabel("Open Model Lab")
+
+                Button {
+                    isShowingSettings = true
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.black.opacity(0.55), in: Circle())
+                }
+                .accessibilityLabel("Settings and Diagnostics")
 
                 captureModeSwitcher
             }
@@ -248,6 +277,12 @@ public struct RootShellView: View {
 
             if cameraViewModel.capabilities != nil {
                 HStack(spacing: 8) {
+                    Text(cameraViewModel.exposurePriorityMode.displayBadge)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(cameraViewModel.exposurePriorityMode == .auto ? .white.opacity(0.85) : .yellow)
+                    Text("•")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.5))
                     Text(cameraViewModel.exposureSummaryBadge)
                         .font(.caption2.weight(.medium).monospacedDigit())
                         .foregroundStyle(cameraViewModel.isManualExposureActive ? .yellow : .white.opacity(0.85))
@@ -257,10 +292,40 @@ public struct RootShellView: View {
                     Text(cameraViewModel.isManualWhiteBalanceActive ? cameraViewModel.formattedKelvin : "AWB")
                         .font(.caption2.weight(.medium).monospacedDigit())
                         .foregroundStyle(cameraViewModel.isManualWhiteBalanceActive ? .yellow : .white.opacity(0.85))
+                    Text("•")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text(cameraViewModel.motionTelemetry.stability.displayBadge)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(cameraViewModel.motionTelemetry.isSteadyForCapture ? .green : .orange)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
                 .background(.black.opacity(0.45), in: Capsule())
+
+                HStack(alignment: .top, spacing: 10) {
+                    ProOverlayToolbarView(options: $cameraViewModel.proOverlayOptions)
+                        .onChange(of: cameraViewModel.proOverlayOptions) { _, _ in
+                            Task { await cameraViewModel.syncProOverlayTelemetryConfig() }
+                        }
+
+                    Spacer()
+
+                    if cameraViewModel.proOverlayOptions.showLiveHistogram {
+                        LiveHistogramOverlayView(snapshot: cameraViewModel.liveTelemetry.histogram)
+                    }
+                }
+                .padding(.horizontal, 12)
+
+                if cameraViewModel.proOverlayOptions.showFocusPeaking,
+                   let peaking = cameraViewModel.liveTelemetry.focusPeaking {
+                    Text(String(format: "PEAK EDGE %.0f%%", peaking.peakEdgeFraction * 100.0))
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.5), in: Capsule())
+                }
             }
 
             if let notice = thermalPolicy.userNotice {
@@ -522,6 +587,134 @@ public struct RootShellView: View {
                 .background(.black.opacity(0.5), in: Capsule())
             }
             .accessibilityLabel("Grid \(cameraViewModel.gridMode.displayLabel)")
+
+            if cameraViewModel.torchState.isSupported {
+                Button {
+                    Task { await cameraViewModel.setTorch(enabled: !cameraViewModel.torchState.isEnabled) }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: cameraViewModel.torchState.isEnabled ? "flashlight.on.fill" : "flashlight.off.fill")
+                        Text(cameraViewModel.torchState.isEnabled ? String(format: "%.0f%%", cameraViewModel.torchState.level * 100) : "Torch")
+                    }
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(cameraViewModel.torchState.isEnabled ? .yellow : .white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.5), in: Capsule())
+                }
+                .rotationEffect(.degrees(cameraViewModel.hudRotationDegrees))
+                .accessibilityLabel("Continuous Rear Torch")
+            }
+
+            Button {
+                cameraViewModel.setGeotaggingEnabled(!cameraViewModel.isGeotaggingEnabled)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: cameraViewModel.isGeotaggingEnabled ? "location.fill" : "location.slash")
+                    Text(cameraViewModel.isGeotaggingEnabled ? (cameraViewModel.hasGPSFix ? "GPS" : "GPS…") : "No GPS")
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(cameraViewModel.isGeotaggingEnabled ? .yellow : .white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.5), in: Capsule())
+            }
+            .rotationEffect(.degrees(cameraViewModel.hudRotationDegrees))
+            .accessibilityLabel("Opt-In GPS Geotagging")
+
+            Button {
+                cameraViewModel.toggleProcessZero()
+            } label: {
+                Text("P0")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(cameraViewModel.isProcessZeroEnabled ? .black : .white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(cameraViewModel.isProcessZeroEnabled ? Color.yellow : Color.black.opacity(0.5), in: Capsule())
+            }
+            .accessibilityLabel("Process Zero Mode")
+
+            Button {
+                cameraViewModel.toggleLongExposure()
+            } label: {
+                Text(cameraViewModel.isLongExposureEnabled ? "LE: \(cameraViewModel.longExposureStyle.displayLabel)" : "Long Exp")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(cameraViewModel.isLongExposureEnabled ? .yellow : .white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.5), in: Capsule())
+            }
+            .simultaneousGesture(LongPressGesture().onEnded { _ in
+                cameraViewModel.cycleLongExposureStyle()
+            })
+            .accessibilityLabel("Handheld Long Exposure")
+
+            Button {
+                cameraViewModel.toggleManualBracket()
+            } label: {
+                Text(cameraViewModel.isManualBracketEnabled ? "EV \(cameraViewModel.manualBracketEVOffsets.count)f" : "Bracket")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(cameraViewModel.isManualBracketEnabled ? .yellow : .white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.5), in: Capsule())
+            }
+            .accessibilityLabel("Manual EV Bracket")
+
+            if !cameraViewModel.isFrontCameraActive {
+                Button {
+                    Task { await cameraViewModel.setPortrait8xZoom() }
+                } label: {
+                    Text("P 8×")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(cameraViewModel.isPortrait8xActive ? .black : .white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(cameraViewModel.isPortrait8xActive ? Color.yellow : Color.black.opacity(0.5), in: Capsule())
+                }
+                .accessibilityLabel("Portrait 8x 200mm Zoom")
+
+                if cameraViewModel.isPortraitModeEnabled {
+                    Button {
+                        cameraViewModel.toggleNightInPortrait()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "moon.stars.fill")
+                            Text("Night P")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(cameraViewModel.enableNightInPortrait ? .yellow : .white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.5), in: Capsule())
+                    }
+                    .accessibilityLabel("Night Sight in Portrait")
+                }
+            } else {
+                Button {
+                    Task { await cameraViewModel.toggleFrontResolutionPreset() }
+                } label: {
+                    Text(cameraViewModel.frontResolutionPreset.displayLabel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(cameraViewModel.frontResolutionPreset == .mp18Square ? .yellow : .white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.5), in: Capsule())
+                }
+                .accessibilityLabel("Front Camera Resolution Preset")
+
+                Button {
+                    cameraViewModel.cycleDynamicFramingAspect()
+                } label: {
+                    Text("Frame \(cameraViewModel.dynamicFramingAspect.displayLabel)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.5), in: Capsule())
+                }
+                .accessibilityLabel("Dynamic Framing Aspect Ratio")
+            }
             }
         }
     }
@@ -637,6 +830,58 @@ public struct RootShellView: View {
         let highEV = Swift.max(lowEV + 0.1, Double(Swift.max(exp.minEV, exp.maxEV)))
         let canAdjustEV = exp.maxEV > exp.minEV
         return VStack(spacing: 10) {
+            if exp.supportsCustomExposure {
+                HStack(spacing: 6) {
+                    ForEach(ExposurePriorityMode.allCases) { mode in
+                        Button {
+                            Task { await cameraViewModel.setExposurePriorityMode(mode) }
+                        } label: {
+                            Text(mode.displayBadge)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(cameraViewModel.exposurePriorityMode == mode ? .black : .white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    Capsule().fill(cameraViewModel.exposurePriorityMode == mode ? Color.yellow : Color.white.opacity(0.16))
+                                )
+                        }
+                        .accessibilityLabel(mode.accessibilityLabel)
+                    }
+                    Spacer()
+                }
+            }
+
+            if cameraViewModel.torchState.isSupported {
+                HStack(spacing: 8) {
+                    Image(systemName: cameraViewModel.torchState.isEnabled ? "flashlight.on.fill" : "flashlight.off.fill")
+                        .font(.caption2)
+                        .foregroundStyle(cameraViewModel.torchState.isEnabled ? .yellow : .white)
+                        .frame(width: 20, alignment: .leading)
+                    Text(String(format: "Torch %.0f%%", cameraViewModel.torchLevel * 100.0))
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(cameraViewModel.torchState.isEnabled ? .yellow : .white)
+                        .frame(width: 68, alignment: .leading)
+                    Slider(
+                        value: Binding(
+                            get: { Double(cameraViewModel.torchLevel) },
+                            set: { newVal in
+                                Task { await cameraViewModel.setTorch(enabled: true, level: Float(newVal)) }
+                            }
+                        ),
+                        in: 0.05...1.0
+                    )
+                    .tint(.yellow)
+                    Button(cameraViewModel.torchState.isEnabled ? "Off" : "On") {
+                        Task { await cameraViewModel.setTorch(enabled: !cameraViewModel.torchState.isEnabled) }
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.18), in: Capsule())
+                }
+            }
+
             HStack(spacing: 8) {
                 Text(cameraViewModel.formattedEV)
                     .font(.caption2.weight(.bold).monospacedDigit())
