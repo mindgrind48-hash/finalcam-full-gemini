@@ -61,6 +61,7 @@ public struct RootShellView: View {
             VStack(spacing: 0) {
                 topStatusBar
                 Spacer()
+                zoomPresetBar
                 bottomCaptureDock
             }
         }
@@ -73,14 +74,18 @@ public struct RootShellView: View {
     private var topStatusBar: some View {
         VStack(spacing: 8) {
             HStack {
-                Text(activeDeviceLabel)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.black.opacity(0.55), in: Capsule())
+                lensPickerMenu
 
                 Spacer()
+
+                if let caps = cameraViewModel.capabilities {
+                    Text(String(format: "ƒ/%.2f", caps.activeLens.physicalApertureFNumber))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.55), in: Capsule())
+                }
 
                 Text("PHOTO")
                     .font(.caption.weight(.bold))
@@ -110,6 +115,76 @@ public struct RootShellView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
+    }
+
+    @ViewBuilder
+    private var lensPickerMenu: some View {
+        if let caps = cameraViewModel.capabilities, caps.availableLenses.count > 1 {
+            Menu {
+                ForEach(caps.availableLenses) { lens in
+                    Button {
+                        Task { await cameraViewModel.selectLens(lens) }
+                    } label: {
+                        HStack {
+                            Text("\(lens.localizedName) (ƒ/\(String(format: "%.2f", lens.physicalApertureFNumber)))")
+                            if lens.id == caps.activeLens.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(activeDeviceLabel)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.black.opacity(0.55), in: Capsule())
+            }
+        } else {
+            Text(activeDeviceLabel)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.black.opacity(0.55), in: Capsule())
+        }
+    }
+
+    @ViewBuilder
+    private var zoomPresetBar: some View {
+        if let caps = cameraViewModel.capabilities, caps.zoomPresets.count > 1 {
+            HStack(spacing: 8) {
+                ForEach(caps.zoomPresets) { preset in
+                    let isSelected = abs(caps.currentDeviceZoomFactor - preset.deviceZoomFactor) < 0.15
+                    Button {
+                        Task { await cameraViewModel.selectZoomPreset(preset) }
+                    } label: {
+                        Text(preset.displayLabel)
+                            .font(.caption.weight(isSelected ? .bold : .medium).monospacedDigit())
+                            .foregroundStyle(isSelected ? .yellow : .white)
+                            .frame(minWidth: 38, minHeight: 34)
+                            .background(
+                                isSelected ? Color.black.opacity(0.8) : Color.black.opacity(0.45),
+                                in: Circle()
+                            )
+                            .overlay(
+                                Circle()
+                                    .stroke(isSelected ? Color.yellow : Color.clear, lineWidth: 1.5)
+                            )
+                    }
+                    .accessibilityLabel("Zoom \(preset.displayLabel)")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.35), in: Capsule())
+            .padding(.bottom, 12)
+        }
     }
 
     private var bottomCaptureDock: some View {

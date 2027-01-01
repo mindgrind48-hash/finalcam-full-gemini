@@ -14,6 +14,7 @@ public final class CameraViewModel {
 
     public private(set) var sessionState: CameraSessionState = .idle
     public private(set) var activePosition: CameraPosition = .back
+    public private(set) var capabilities: CameraCapabilitiesSnapshot?
     public private(set) var isCapturing: Bool = false
     public private(set) var isSwitchingCamera: Bool = false
     public private(set) var showShutterFlash: Bool = false
@@ -37,6 +38,7 @@ public final class CameraViewModel {
         do {
             let nextState = try await sessionActor.startSession(position: activePosition)
             sessionState = nextState
+            capabilities = await sessionActor.capabilities
             await refreshLatestThumbnail()
         } catch {
             sessionState = .failed(message: error.localizedDescription)
@@ -58,6 +60,32 @@ public final class CameraViewModel {
             let nextState = try await sessionActor.toggleCameraPosition()
             sessionState = nextState
             activePosition = await sessionActor.currentPosition
+            capabilities = await sessionActor.capabilities
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func selectLens(_ lens: LensDescriptor) async {
+        guard !isSwitchingCamera, !isCapturing else { return }
+        isSwitchingCamera = true
+        errorBanner = nil
+        defer { isSwitchingCamera = false }
+
+        do {
+            let nextState = try await sessionActor.selectLens(uniqueID: lens.id)
+            sessionState = nextState
+            capabilities = await sessionActor.capabilities
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    public func selectZoomPreset(_ preset: ZoomPreset) async {
+        guard !isSwitchingCamera else { return }
+        errorBanner = nil
+        do {
+            capabilities = try await sessionActor.applyZoomPreset(preset)
         } catch {
             errorBanner = error.localizedDescription
         }

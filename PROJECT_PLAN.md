@@ -57,7 +57,7 @@
 - **Acceptance Criteria:** Clean compile + unit tests passing on GitHub Actions macOS/Xcode runner; live preview, front/rear switch, shutter capture, and basic gallery functional without main-thread blocking.
 
 ### Phase 4 — Camera Controls (Small Sequential Batches)
-- **Batch 4.1:** Dynamic camera discovery (`AVCaptureDevice.DiscoverySession`) and physical/virtual lens switching (0.5x Ultra Wide, 1x Main, 2x optical-quality crop, 4x Telephoto, 8x optical-quality crop where dynamically reported).
+- **Batch 4.1 [COMPLETED]:** Dynamic camera discovery (`AVCaptureDevice.DiscoverySession`) and physical/virtual lens switching (`CameraCapabilities`, `CameraDiscoveryService`, `CameraSessionActor.selectLens`, lens picker with fixed aperture readout, runtime zoom preset pills, and `CameraDiscoveryTests`).
 - **Batch 4.2:** Smooth zoom, pinch-to-zoom, zoom ramping (`ramp(toVideoZoomFactor:withRate:)`), and preset zoom pills derived from device switch-over factors.
 - **Batch 4.3:** Tap-to-focus, AF/AE lock, focus peaking/indicator, and manual lens position (`setFocusModeLocked(lensPosition:)`) where supported.
 - **Batch 4.4:** Exposure bias (EV), manual ISO & shutter speed (`setExposureModeCustom`), and manual white balance temperature/tint (`setWhiteBalanceModeLocked`) where supported, with live exposure meter.

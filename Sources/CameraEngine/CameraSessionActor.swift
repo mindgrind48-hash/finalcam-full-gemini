@@ -2,8 +2,8 @@
 import Foundation
 import SharedCore
 
-/// Actor isolating all `AVCaptureSession` configuration, lifecycle, and capture mutations
-/// off the main thread.
+/// Actor isolating all `AVCaptureSession` configuration, lifecycle, lens selection,
+/// and capture mutations off the main thread.
 public actor CameraSessionActor {
     public nonisolated let session: AVCaptureSession
 
@@ -15,6 +15,7 @@ public actor CameraSessionActor {
 
     public private(set) var currentPosition: CameraPosition = .back
     public private(set) var state: CameraSessionState = .idle
+    public private(set) var capabilities: CameraCapabilitiesSnapshot?
     private var isConfigured: Bool = false
 
     public init() {
@@ -26,7 +27,7 @@ public actor CameraSessionActor {
         let targetPosition = position ?? currentPosition
 
         if !isConfigured || targetPosition != currentPosition {
-            try configureSession(for: targetPosition)
+            try configureSession(for: targetPosition, preferredDeviceID: nil)
         }
 
         if !session.isRunning {
@@ -35,6 +36,7 @@ public actor CameraSessionActor {
 
         let name = activeDevice?.localizedName ?? "Camera"
         state = .running(position: currentPosition, deviceName: name)
+        refreshCapabilitiesSnapshot()
         AppLogger.camera.info("Camera session running on \(name, privacy: .public)")
         return state
     }
@@ -52,14 +54,60 @@ public actor CameraSessionActor {
     /// Switches between rear and front cameras dynamically.
     public func toggleCameraPosition() throws -> CameraSessionState {
         let nextPosition = currentPosition.toggled
-        try configureSession(for: nextPosition)
+        try configureSession(for: nextPosition, preferredDeviceID: nil)
         if !session.isRunning {
             session.startRunning()
         }
         let name = activeDevice?.localizedName ?? "Camera"
         state = .running(position: currentPosition, deviceName: name)
+        refreshCapabilitiesSnapshot()
         AppLogger.camera.info("Switched camera to \(name, privacy: .public)")
         return state
+    }
+
+    /// Switches to a specific discovered virtual or physical lens by `AVCaptureDevice.uniqueID`.
+    public func selectLens(uniqueID: String) throws -> CameraSessionState {
+        let discovered = CameraDiscoveryService.discoverDevices(for: currentPosition)
+        guard let target = discovered.first(where: { $0.uniqueID == uniqueID }) else {
+            throw CameraError.cameraUnavailable
+        }
+
+        try configureSession(for: currentPosition, preferredDeviceID: target.uniqueID)
+        if !session.isRunning {
+            session.startRunning()
+        }
+
+        let name = activeDevice?.localizedName ?? target.localizedName
+        state = .running(position: currentPosition, deviceName: name)
+        refreshCapabilitiesSnapshot()
+        AppLogger.camera.info("Selected lens \(name, privacy: .public)")
+        return state
+    }
+
+    /// Applies a dynamically discovered zoom preset (clamped safely to hardware bounds).
+    public func applyZoomPreset(_ preset: ZoomPreset) throws -> CameraCapabilitiesSnapshot? {
+        guard let device = activeDevice else {
+            throw CameraError.cameraUnavailable
+        }
+
+        let clamped = min(
+            max(CGFloat(preset.deviceZoomFactor), device.minAvailableVideoZoomFactor),
+            device.maxAvailableVideoZoomFactor
+        )
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.isRampingVideoZoom {
+                device.cancelVideoZoomRamp()
+            }
+            device.videoZoomFactor = clamped
+        } catch {
+            throw CameraError.configurationFailed(reason: error.localizedDescription)
+        }
+
+        refreshCapabilitiesSnapshot()
+        return capabilities
     }
 
     /// Captures a single HEIF (or JPEG fallback) still photo with proper gravity-based rotation.
@@ -68,7 +116,6 @@ public actor CameraSessionActor {
             throw CameraError.captureFailed(reason: "Camera session is not running.")
         }
 
-        // Apply latest gravity-based rotation angle to the photo connection.
         if let connection = photoOutput.connection(with: .video) {
             if let coordinator = rotationCoordinator {
                 let angle = coordinator.videoRotationAngleForHorizonLevelCapture
@@ -115,10 +162,31 @@ public actor CameraSessionActor {
         inFlightDelegates.removeValue(forKey: uniqueID)
     }
 
-    private func configureSession(for position: CameraPosition) throws {
+    private func refreshCapabilitiesSnapshot() {
+        guard let device = activeDevice else {
+            capabilities = nil
+            return
+        }
+        let allDevices = CameraDiscoveryService.discoverDevices(for: currentPosition)
+        capabilities = CameraDiscoveryService.makeCapabilitiesSnapshot(
+            activeDevice: device,
+            position: currentPosition,
+            allDevicesForPosition: allDevices
+        )
+    }
+
+    private func configureSession(for position: CameraPosition, preferredDeviceID: String?) throws {
         state = .configuring
 
-        guard let device = discoverPreferredDevice(for: position) else {
+        let discovered = CameraDiscoveryService.discoverDevices(for: position)
+        let chosenDevice: AVCaptureDevice?
+        if let preferredDeviceID {
+            chosenDevice = discovered.first(where: { $0.uniqueID == preferredDeviceID })
+        } else {
+            chosenDevice = discovered.first
+        }
+
+        guard let device = chosenDevice else {
             let err = CameraError.cameraUnavailable
             state = .failed(message: err.localizedDescription)
             throw err
@@ -161,11 +229,25 @@ public actor CameraSessionActor {
             session.addOutput(photoOutput)
         }
 
-        // Dynamically set highest supported photo dimensions for basic capture when available.
         if let maxDimensions = device.activeFormat.supportedMaxPhotoDimensions.max(by: {
             Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
         }) {
             photoOutput.maxPhotoDimensions = maxDimensions
+        }
+
+        // Start rear virtual multi-cameras at 1x Wide rather than 0.5x Ultra Wide.
+        if position == .back,
+           device.isVirtualDevice,
+           device.constituentDevices.first?.deviceType == .builtInUltraWideCamera,
+           let wideFactor = device.virtualDeviceSwitchOverVideoZoomFactors.first {
+            let targetZoom = min(max(CGFloat(truncating: wideFactor), device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
+            do {
+                try device.lockForConfiguration()
+                device.videoZoomFactor = targetZoom
+                device.unlockForConfiguration()
+            } catch {
+                AppLogger.camera.warning("Unable to initialize 1x default zoom: \(error.localizedDescription, privacy: .public)")
+            }
         }
 
         activeInput = newInput
@@ -173,30 +255,5 @@ public actor CameraSessionActor {
         currentPosition = position
         rotationCoordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
         isConfigured = true
-    }
-
-    /// Dynamically discovers the best available camera for the requested position without hardcoding.
-    private func discoverPreferredDevice(for position: CameraPosition) -> AVCaptureDevice? {
-        let deviceTypes: [AVCaptureDevice.DeviceType]
-        if position == .back {
-            deviceTypes = [
-                .builtInTripleCamera,
-                .builtInDualWideCamera,
-                .builtInDualCamera,
-                .builtInWideAngleCamera
-            ]
-        } else {
-            deviceTypes = [
-                .builtInTrueDepthCamera,
-                .builtInWideAngleCamera
-            ]
-        }
-
-        let discovery = AVCaptureDevice.DiscoverySession(
-            deviceTypes: deviceTypes,
-            mediaType: .video,
-            position: position.avPosition
-        )
-        return discovery.devices.first
     }
 }
