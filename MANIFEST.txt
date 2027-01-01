@@ -1,10 +1,10 @@
-FinalCam Phase 3 — Complete Basic Camera Package Manifest
-=========================================================
+FinalCam Phase 3 (Build Fix 1) — Complete Project Package Manifest
+==================================================================
 .github/workflows/ios-ci.yml (7056 bytes)
 .gitignore (281 bytes)
 LICENSE (1078 bytes)
 PROJECT_PLAN.md (11482 bytes)
-PROJECT_PROGRESS.md (4843 bytes)
+PROJECT_PROGRESS.md (3237 bytes)
 Sources/CameraEngine/CameraSessionActor.swift (7634 bytes)
 Sources/CameraEngine/CameraTypes.swift (1155 bytes)
 Sources/CameraEngine/PhotoCaptureDelegate.swift (2353 bytes)
@@ -12,7 +12,7 @@ Sources/FinalCam/App/FinalCamApp.swift (288 bytes)
 Sources/FinalCam/Camera/CameraPreviewView.swift (1535 bytes)
 Sources/FinalCam/Camera/CameraViewModel.swift (3301 bytes)
 Sources/FinalCam/Gallery/BasicGalleryView.swift (4396 bytes)
-Sources/FinalCam/Gallery/PhotoLibraryService.swift (6340 bytes)
+Sources/FinalCam/Gallery/PhotoLibraryService.swift (6424 bytes)
 Sources/FinalCam/Permissions/PermissionGateView.swift (4387 bytes)
 Sources/FinalCam/Permissions/PermissionManager.swift (4077 bytes)
 Sources/FinalCam/Resources/Info.plist (1671 bytes)

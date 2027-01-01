@@ -130,7 +130,7 @@ public actor PhotoLibraryService {
 }
 
 /// Thread-safe value container for capturing values across PhotoKit `@Sendable` change blocks.
-private final class LockedValueBox<T>: @unchecked Sendable {
+private final class LockedValueBox<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: T
 
@@ -151,8 +151,9 @@ private final class LockedValueBox<T>: @unchecked Sendable {
     }
 }
 
-/// Ensures PhotoKit image request callbacks resume a `CheckedContinuation` at most once.
-private final class OnceContinuationBox<T>: @unchecked Sendable {
+/// Ensures PhotoKit image request callbacks resume a `CheckedContinuation` at most once
+/// while satisfying Swift 6 region-isolation (`sending`) rules.
+private final class OnceContinuationBox<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<T, Never>?
 
