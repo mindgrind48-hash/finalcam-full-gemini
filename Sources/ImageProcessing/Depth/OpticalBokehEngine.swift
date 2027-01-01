@@ -13,7 +13,7 @@ public struct OpticalBokehRenderConfig: Sendable, Equatable, Codable {
         specularBoost: Float = 1.25
     ) {
         self.psfParameters = profile.defaultPSFParameters
-        self.maxBlurRadiusPixels = min(max(maxBlurRadiusPixels, 1), 16)
+        self.maxBlurRadiusPixels = min(max(maxBlurRadiusPixels, 1), 64)
         self.specularBoost = min(max(specularBoost.isFinite ? specularBoost : 1.25, 0.0), 4.0)
     }
 
@@ -23,7 +23,7 @@ public struct OpticalBokehRenderConfig: Sendable, Equatable, Codable {
         specularBoost: Float = 1.25
     ) {
         self.psfParameters = psfParameters
-        self.maxBlurRadiusPixels = min(max(maxBlurRadiusPixels, 1), 16)
+        self.maxBlurRadiusPixels = min(max(maxBlurRadiusPixels, 1), 64)
         self.specularBoost = min(max(specularBoost.isFinite ? specularBoost : 1.25, 0.0), 4.0)
     }
 }
@@ -273,7 +273,11 @@ public actor OpticalBokehEngine {
 
                         let nIdx = ny * width + nx
                         let nCoC = min(max(cocMap[nIdx].isFinite ? cocMap[nIdx] : 0.0, 0.0), 1.0)
-                        let cocGate: Float = nCoC >= (centerCoC * 0.35) ? 1.0 : 0.15
+                        let gateLo = centerCoC * 0.20
+                        let gateHi = centerCoC * 0.55
+                        let gateDenom = max(gateHi - gateLo, 1e-5)
+                        let gateT = min(max((nCoC - gateLo) / gateDenom, 0.0), 1.0)
+                        let cocGate: Float = gateT * gateT * (3.0 - 2.0 * gateT)
                         let sBase = nIdx * 4
                         let r = rgbaFloat[sBase]
                         let g = rgbaFloat[sBase + 1]

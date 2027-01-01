@@ -129,13 +129,15 @@ kernel void finalcam_tonemap_hdr(
     }
 
     float3 lin = inLinearHDRTex.read(gid).rgb * exp2(params.exposureOffsetEV);
-    float3 mapped;
+    float3 srgb;
     if (params.mode == 0u) {
-        mapped = applyAgXInspired(lin, params.saturation);
+        // AgX polynomial contrast approximation already outputs display-encoded sRGB values;
+        // do NOT apply linearToSRGB a second time.
+        srgb = applyAgXInspired(lin, params.saturation);
     } else {
-        mapped = applyLogLogisticSigmoid(lin, params.midGrayPivot, params.contrastSlope, params.saturation);
+        float3 mapped = applyLogLogisticSigmoid(lin, params.midGrayPivot, params.contrastSlope, params.saturation);
+        srgb = linearToSRGB(mapped);
     }
-    float3 srgb = linearToSRGB(mapped);
     outDisplayTex.write(float4(srgb, 1.0f), gid);
 }
 
@@ -195,14 +197,28 @@ kernel void finalcam_richardson_lucy_step(
 
     int x = int(gid.x);
     int y = int(gid.y);
-    float3 obs = observedTex.read(gid).rgb;
     float3 est = estimateTex.read(gid).rgb;
-    float3 estBlur = max(blur3x3PSF(estimateTex, x, y, params.width, params.height), float3(1e-4f));
+    float invClamp = 1.0f / params.maxRatioClamp;
 
-    // Ratio between observed and blurred estimate, clamped to suppress ringing
-    float3 ratio = clamp(obs / estBlur, 1.0f / params.maxRatioClamp, params.maxRatioClamp);
+    // Complete Richardson-Lucy update: est_next = est * (PSF^T * (obs / (PSF * est)))
+    // Second blur step convolves the clamped ratio field with the symmetric 3x3 PSF.
+    const float weights[3] = { 0.25f, 0.5f, 0.25f };
+    float3 corrRatio = float3(0.0f);
+    for (int dy = -1; dy <= 1; ++dy) {
+        int ny = clamp(y + dy, 0, int(params.height) - 1);
+        float wy = weights[dy + 1];
+        for (int dx = -1; dx <= 1; ++dx) {
+            int nx = clamp(x + dx, 0, int(params.width) - 1);
+            float w = wy * weights[dx + 1];
+            float3 nObs = observedTex.read(uint2(nx, ny)).rgb;
+            float3 nEstBlur = max(blur3x3PSF(estimateTex, nx, ny, params.width, params.height), float3(1e-4f));
+            float3 nRatio = clamp(nObs / nEstBlur, invClamp, params.maxRatioClamp);
+            corrRatio += nRatio * w;
+        }
+    }
+
     // Damped multiplicative update
-    float3 update = mix(float3(1.0f), ratio, params.damping);
+    float3 update = mix(float3(1.0f), corrRatio, params.damping);
     float3 nextEst = clamp(est * update, 0.0f, 1.0f);
     nextEstimateTex.write(float4(nextEst, 1.0f), gid);
 }

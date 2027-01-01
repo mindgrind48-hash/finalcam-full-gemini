@@ -127,10 +127,15 @@ public actor SkinProcessingPipeline {
         height: Int,
         budget: SkinProcessingBudget = SkinProcessingBudget()
     ) -> Int {
-        let tileW = min(max(width, 1), budget.maxTileDimension)
-        let tileH = min(max(height, 1), budget.maxTileDimension)
-        // Input + fine + coarse + output RGBA Float32 (4 buffers * 16 bytes/pixel) + protection mask (4 bytes/pixel)
-        return tileW * tileH * (4 * 16 + 4)
+        let fullW = max(width, 1)
+        let fullH = max(height, 1)
+        let tileW = min(fullW, budget.maxTileDimension)
+        let tileH = min(fullH, budget.maxTileDimension)
+        // Full-size input + output RGBA Float32 (2 * 16 bytes/px) + full protection/skin mask (4 bytes/px)
+        let fullImageBytes = fullW * fullH * (2 * 16 + 4)
+        // Active tile working buffers: tile input + fine + coarse + tile output + tile mask
+        let tileWorkingBytes = tileW * tileH * (4 * 16 + 4)
+        return fullImageBytes + tileWorkingBytes
     }
 
     /// Renders non-destructive skin smoothing with full preview-to-48 MP physical scale parity.
@@ -182,7 +187,13 @@ public actor SkinProcessingPipeline {
         let threeBandParams = parameters.toThreeBandParameters()
         let fullProfile = scaleMapper.resolve(width: width, height: height, parameters: threeBandParams)
 
-        let protectionMask: [Float]?
+        // Build skin-tone + face-ROI gate so background and clothing are never smoothed.
+        var combinedMask = Self.computeSkinGateMask(
+            rgbaFloat: rgbaFloat,
+            width: width,
+            height: height,
+            faces: faces
+        )
         let usedProtection: Bool
         if parameters.protectFacialFeatures {
             let maskResult = maskGenerator.generateMask(
@@ -191,15 +202,19 @@ public actor SkinProcessingPipeline {
                 faces: faces,
                 semanticMattes: semanticMattes
             )
-            protectionMask = maskResult.mask
+            if maskResult.mask.count == pixelCount {
+                for i in 0..<pixelCount {
+                    combinedMask[i] *= maskResult.mask[i]
+                }
+            }
             usedProtection = maskResult.usedVisionLandmarks
                 || maskResult.protectedHairMatte
                 || maskResult.protectedTeethMatte
                 || maskResult.protectedGlassesMatte
         } else {
-            protectionMask = nil
             usedProtection = false
         }
+        let protectionMask: [Float]? = combinedMask
 
         // Process directly if within single-tile memory budget, otherwise use halo-padded tiled export
         let needsTiling = width > budget.maxTileDimension || height > budget.maxTileDimension
@@ -221,7 +236,8 @@ public actor SkinProcessingPipeline {
             execPath = res.executionPath
         } else {
             let tileDim = budget.maxTileDimension
-            let halo = min(max(fullProfile.coarseRadiusPixels, 4), tileDim / 2)
+            // Double guided-filter radius + 5x5 base-smoother margin eliminates tile boundary seams.
+            let halo = min(max(fullProfile.coarseRadiusPixels * 2 + 6, 12), tileDim / 2)
             let cols = (width + tileDim - 1) / tileDim
             let rows = (height + tileDim - 1) / tileDim
             tileCount = cols * rows
@@ -325,5 +341,61 @@ public actor SkinProcessingPipeline {
         let duration = start.duration(to: .now)
         return Double(duration.components.seconds) * 1000.0
             + Double(duration.components.attoseconds) / 1e15
+    }
+
+    /// Computes a smooth `[0, 1]` YCbCr skin-tone + face-ROI gate so skin smoothing never blurs
+    /// clothing or background pixels.
+    public static func computeSkinGateMask(
+        rgbaFloat: [Float],
+        width: Int,
+        height: Int,
+        faces: [DetectedFaceLandmarks]
+    ) -> [Float] {
+        let count = width * height
+        guard width > 0, height > 0, rgbaFloat.count == count * 4 else { return [] }
+        var mask = [Float](repeating: 0.0, count: count)
+        let invW = 1.0 / Float(max(width, 1))
+        let invH = 1.0 / Float(max(height, 1))
+
+        for y in 0..<height {
+            let ny = (Float(y) + 0.5) * invH
+            for x in 0..<width {
+                let nx = (Float(x) + 0.5) * invW
+                let idx = y * width + x
+                let b = idx * 4
+                let r = min(max(rgbaFloat[b], 0.0), 1.0) * 255.0
+                let g = min(max(rgbaFloat[b + 1], 0.0), 1.0) * 255.0
+                let bl = min(max(rgbaFloat[b + 2], 0.0), 1.0) * 255.0
+
+                // Standard Rec.601 YCbCr skin locus: Cb in [77, 127], Cr in [133, 173], feathered smoothly
+                let cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * bl
+                let cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * bl
+                let cbDist = max(0.0, max(77.0 - cb, cb - 127.0))
+                let crDist = max(0.0, max(133.0 - cr, cr - 173.0))
+                let skinScore = max(0.0, 1.0 - (cbDist + crDist) / 14.0)
+
+                if faces.isEmpty {
+                    mask[idx] = skinScore
+                } else {
+                    var inFaceROI: Float = 0.0
+                    for face in faces {
+                        let box = face.boundingBox
+                        // Expand slightly around face box for neck/jawline continuity
+                        let padX = box.width * 0.20
+                        let padY = box.height * 0.25
+                        let minX = box.x - padX
+                        let maxX = box.x + box.width + padX
+                        let minY = box.y - padY
+                        let maxY = box.y + box.height + padY
+                        if nx >= minX && nx <= maxX && ny >= minY && ny <= maxY {
+                            inFaceROI = 1.0
+                            break
+                        }
+                    }
+                    mask[idx] = skinScore * inFaceROI
+                }
+            }
+        }
+        return mask
     }
 }

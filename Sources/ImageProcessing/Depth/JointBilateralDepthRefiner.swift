@@ -293,9 +293,19 @@ public actor JointBilateralDepthRefiner {
         let d10 = depth[y0 * dw + x1]
         let d01 = depth[y1 * dw + x0]
         let d11 = depth[y1 * dw + x1]
-        let top = d00 + (d10 - d00) * tx
-        let bot = d01 + (d11 - d01) * tx
-        return top + (bot - top) * ty
+        let samples: [(Float, Float)] = [
+            (d00, (1.0 - tx) * (1.0 - ty)),
+            (d10, tx * (1.0 - ty)),
+            (d01, (1.0 - tx) * ty),
+            (d11, tx * ty)
+        ]
+        var valSum: Float = 0.0
+        var wSum: Float = 0.0
+        for (val, w) in samples where val.isFinite && val > 1e-5 {
+            valSum += val * w
+            wSum += w
+        }
+        return wSum > 1e-6 ? (valSum / wSum) : Float.nan
     }
 
     private static func executeOnCPU(
@@ -346,6 +356,7 @@ public actor JointBilateralDepthRefiner {
                         }
 
                         let dVal = sampleDepthBilinear(rawDepth, u: u, v: v, dw: depthW, dh: depthH)
+                        guard dVal.isFinite && dVal > 1e-5 else { continue }
                         let w = spatialW * colorW * matteW
                         sumD += dVal * w
                         sumW += w

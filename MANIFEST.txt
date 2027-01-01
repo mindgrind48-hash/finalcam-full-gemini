@@ -1,6 +1,5 @@
 .github/workflows/ios-ci.yml
 .gitignore
-LICENSE
 Sources/CameraEngine/BracketCaptureController.swift
 Sources/CameraEngine/CameraCapabilities.swift
 Sources/CameraEngine/CameraControlBridge.swift
@@ -159,6 +158,7 @@ Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/Phase17HardwareAndTelemetryTests.swift
 Tests/FinalCamTests/Phase18CaptureModesTests.swift
 Tests/FinalCamTests/Phase19HDRLabTests.swift
+Tests/FinalCamTests/Phase1EngineBugFixTests.swift
 Tests/FinalCamTests/Phase20EditorAndFilmLookTests.swift
 Tests/FinalCamTests/Phase21VaultDepthBokehTests.swift
 Tests/FinalCamTests/Phase22DiagnosticsAndSettingsTests.swift

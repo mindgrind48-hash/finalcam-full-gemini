@@ -308,7 +308,7 @@ public actor WronskiMFSREngine {
                         scaleFactor: Float(config.scaleFactor),
                         shiftX: Float(item.alignment.shiftX),
                         shiftY: Float(item.alignment.shiftY),
-                        frameWeight: idx == 0 ? 1.0 : 0.85,
+                        frameWeight: item.frame.metadata.frameIndex == reference.metadata.frameIndex ? 1.0 : 0.85,
                         kernelSigma: config.kernelSigma,
                         robustnessThreshold: config.robustnessThreshold
                     )
@@ -407,7 +407,7 @@ public actor WronskiMFSREngine {
                             let alignedY = srcY + item.alignment.shiftY
                             let baseX = Int(floor(alignedX))
                             let baseY = Int(floor(alignedY))
-                            let frameW = idx == 0 ? 1.0 : 0.85
+                            let frameW = item.frame.metadata.frameIndex == reference.metadata.frameIndex ? 1.0 : 0.85
 
                             for dy in -1...1 {
                                 let sy = min(max(baseY + dy, 0), srcH - 1)

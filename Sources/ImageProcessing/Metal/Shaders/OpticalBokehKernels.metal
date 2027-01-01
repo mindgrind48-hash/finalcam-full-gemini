@@ -134,7 +134,7 @@ kernel void finalcam_optical_bokeh_convolve(
             uint nIdx = uint(ny) * uParams.width + uint(nx);
             float nCoC = clamp(cocMap[nIdx], 0.0f, 1.0f);
             // Prevent sharp foreground pixels from bleeding into out-of-focus regions
-            float cocGate = nCoC >= (centerCoC * 0.35f) ? 1.0f : 0.15f;
+            float cocGate = finalcam_smoothstep_f(centerCoC * 0.20f, centerCoC * 0.55f, nCoC);
             float4 sampleRGB = inputRGBA[nIdx];
             float luma = dot(sampleRGB.rgb, float3(0.2126f, 0.7152f, 0.0722f));
             float specWeight = 1.0f + uParams.specularBoost * max(0.0f, luma - 0.75f);

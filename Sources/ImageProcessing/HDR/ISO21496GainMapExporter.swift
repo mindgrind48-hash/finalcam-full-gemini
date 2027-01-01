@@ -212,10 +212,40 @@ public struct ISO21496GainMapExporter: Sendable {
             kCGImagePropertyPixelFormat: Int(kCVPixelFormatType_OneComponent8)
         ]
 
-        let auxInfo: [CFString: Any] = [
+        var auxInfo: [CFString: Any] = [
             kCGImageAuxiliaryDataInfoData: Data(payload.gainMapBytes),
             kCGImageAuxiliaryDataInfoDataDescription: dataDescription
         ]
+
+        // Populate standard Apple HDRGainMap + ISO 21496-1 (hdrgm) XMP metadata so Photos/viewers render HDR.
+        let metadata = CGImageMetadataCreateMutable()
+        let appleNS = "http://ns.apple.com/HDRGainMap/1.0/" as CFString
+        let applePrefix = "HDRGainMap" as CFString
+        let hdrgmNS = "http://ns.adobe.com/hdr-gain-map/1.0/" as CFString
+        let hdrgmPrefix = "hdrgm" as CFString
+        _ = CGImageMetadataRegisterNamespaceForPrefix(metadata, appleNS, applePrefix, nil)
+        _ = CGImageMetadataRegisterNamespaceForPrefix(metadata, hdrgmNS, hdrgmPrefix, nil)
+
+        let m = payload.metadata
+        let headroomLinear = pow(2.0, Double(max(0.0, m.hdrCapacityMax)))
+        func setTag(_ ns: CFString, _ prefix: CFString, _ name: String, _ value: Any) {
+            if let tag = CGImageMetadataTagCreate(ns, prefix, name as CFString, .default, value as CFTypeRef) {
+                _ = CGImageMetadataSetTagWithPath(metadata, nil, "\(prefix):\(name)" as CFString, tag)
+            }
+        }
+        setTag(appleNS, applePrefix, "HDRGainMapVersion", NSNumber(value: 131072))
+        setTag(appleNS, applePrefix, "HDRGainMapHeadroom", NSNumber(value: headroomLinear))
+        setTag(hdrgmNS, hdrgmPrefix, "Version", "1.0")
+        setTag(hdrgmNS, hdrgmPrefix, "GainMapMin", NSNumber(value: Double(m.gainMapMin)))
+        setTag(hdrgmNS, hdrgmPrefix, "GainMapMax", NSNumber(value: Double(m.gainMapMax)))
+        setTag(hdrgmNS, hdrgmPrefix, "Gamma", NSNumber(value: Double(m.gamma)))
+        setTag(hdrgmNS, hdrgmPrefix, "OffsetSDR", NSNumber(value: Double(m.offsetSDR)))
+        setTag(hdrgmNS, hdrgmPrefix, "OffsetHDR", NSNumber(value: Double(m.offsetHDR)))
+        setTag(hdrgmNS, hdrgmPrefix, "HDRCapacityMin", NSNumber(value: Double(m.hdrCapacityMin)))
+        setTag(hdrgmNS, hdrgmPrefix, "HDRCapacityMax", NSNumber(value: Double(m.hdrCapacityMax)))
+        setTag(hdrgmNS, hdrgmPrefix, "BaseRenditionIsHDR", m.baseRenditionIsHDR ? "True" : "False")
+
+        auxInfo[kCGImageAuxiliaryDataInfoMetadata] = metadata
         CGImageDestinationAddAuxiliaryDataInfo(dest, kCGImageAuxiliaryDataTypeHDRGainMap, auxInfo as CFDictionary)
 
         guard CGImageDestinationFinalize(dest) else {

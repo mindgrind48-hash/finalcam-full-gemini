@@ -55,13 +55,13 @@ public struct BayerDNGReader: Sendable {
                 cfaPattern = parsed
             }
         } else {
-            // Check that the container is actually DNG/RAW before defaulting CFA to RGGB.
+            // Do NOT silently guess RGGB when CFAPattern is absent; require explicit CFAPattern metadata.
             let uti = CGImageSourceGetType(source) as String? ?? ""
             let isDNGUTI = uti.lowercased().contains("dng") || uti.lowercased().contains("raw")
-            guard isDNGUTI || dngDict != nil else {
+            if !isDNGUTI && dngDict == nil {
                 throw BayerRAWError.notBayerDNG(reason: "Container UTI '\(uti)' does not declare DNG/RAW metadata.")
             }
-            cfaPattern = .rggb
+            throw BayerRAWError.notBayerDNG(reason: "DNG metadata is missing required CFAPattern tag; refusing to guess RGGB.")
         }
 
         let isQuadBayer: Bool = {

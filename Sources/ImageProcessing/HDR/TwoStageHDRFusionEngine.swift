@@ -111,6 +111,12 @@ public actor TwoStageHDRFusionEngine {
                     pool: pool
                 )
                 let (preview, peak) = Self.buildPreviewAndPeak(linearRGB: linearRGB, width: w, height: h)
+                let gpuGhostRatio = Self.estimateGhostSuppressedRatio(
+                    brackets: brackets,
+                    refIdx: refIdx,
+                    shifts: shifts,
+                    ghostSigma: ghostSigma
+                )
                 return TwoStageHDRResult(
                     linearRGBFloats: linearRGB,
                     previewRGBABytes: preview,
@@ -118,7 +124,7 @@ public actor TwoStageHDRFusionEngine {
                     height: h,
                     bracketCount: brackets.count,
                     peakLinearRadiance: peak,
-                    ghostSuppressedPixelRatio: 0.0,
+                    ghostSuppressedPixelRatio: gpuGhostRatio,
                     executionPath: .metalGPU,
                     measuredMilliseconds: Self.millisecondsSince(start)
                 )
@@ -455,6 +461,68 @@ public actor TwoStageHDRFusionEngine {
         return (stage2, ghostRatio)
     }
 
+    private static func estimateGhostSuppressedRatio(
+        brackets: [HDRBracketFrame],
+        refIdx: Int,
+        shifts: [(Int, Int)],
+        ghostSigma: Float
+    ) -> Double {
+        guard brackets.count > 1 else { return 0.0 }
+        let w = brackets[0].width
+        let h = brackets[0].height
+        let refFrame = brackets[refIdx]
+        let refEV = refFrame.exposureBiasEV
+        let invTwoSigmaSq = 1.0 / max(2.0 * ghostSigma * ghostSigma, 1e-4)
+        let stride = max(1, min(w, h) / 64)
+
+        var ghosted = 0
+        var total = 0
+        for (idx, brk) in brackets.enumerated() where idx != refIdx {
+            let gain = pow(2.0, refEV - brk.exposureBiasEV)
+            let (dx, dy) = shifts[idx]
+            var y = 0
+            while y < h {
+                let sy = min(max(y + dy, 0), h - 1)
+                var x = 0
+                while x < w {
+                    let sx = min(max(x + dx, 0), w - 1)
+                    let rBase = (y * w + x) * 4
+                    let bBase = (sy * w + sx) * 4
+                    let refR = Float(refFrame.rgbaBytes[rBase]) / 255.0
+                    let refG = Float(refFrame.rgbaBytes[rBase + 1]) / 255.0
+                    let refB = Float(refFrame.rgbaBytes[rBase + 2]) / 255.0
+                    let brkR = Float(brk.rgbaBytes[bBase]) / 255.0
+                    let brkG = Float(brk.rgbaBytes[bBase + 1]) / 255.0
+                    let brkB = Float(brk.rgbaBytes[bBase + 2]) / 255.0
+
+                    total += 1
+                    let refMax = max(refR, max(refG, refB))
+                    let refMin = min(refR, min(refG, refB))
+                    let refClippedHigh = (refMax > 0.94 && gain > 1.0)
+                    let refCrushedLow = (refMin < 0.06 && gain < 1.0)
+                    if !refClippedHigh && !refCrushedLow {
+                        let refLinR = AdvancedHDRAlignment.srgbToLinear(refR)
+                        let refLinG = AdvancedHDRAlignment.srgbToLinear(refG)
+                        let refLinB = AdvancedHDRAlignment.srgbToLinear(refB)
+                        let radR = AdvancedHDRAlignment.srgbToLinear(brkR) * gain
+                        let radG = AdvancedHDRAlignment.srgbToLinear(brkG) * gain
+                        let radB = AdvancedHDRAlignment.srgbToLinear(brkB) * gain
+                        let dr = radR - refLinR
+                        let dg = radG - refLinG
+                        let db = radB - refLinB
+                        let denom = max(refLinR * refLinR + refLinG * refLinG + refLinB * refLinB + 0.04, 0.04)
+                        let distSq = (dr * dr + dg * dg + db * db) / denom
+                        let ghostW = exp(-distSq * invTwoSigmaSq)
+                        if ghostW < 0.35 { ghosted += 1 }
+                    }
+                    x += stride
+                }
+                y += stride
+            }
+        }
+        return total > 0 ? Double(ghosted) / Double(total) : 0.0
+    }
+
     private static func buildPreviewAndPeak(linearRGB: [Float], width: Int, height: Int) -> ([UInt8], Float) {
         var preview = [UInt8](repeating: 255, count: width * height * 4)
         var peak: Float = 0.0
@@ -463,10 +531,16 @@ public actor TwoStageHDRFusionEngine {
             let g = linearRGB[i * 3 + 1]
             let b = linearRGB[i * 3 + 2]
             peak = max(peak, max(r, max(g, b)))
-            // Simple Reinhard preview compression for 8-bit inspection (Batch 10.5 adds AgX + Log-Logistic)
-            let pr = AdvancedHDRAlignment.linearToSRGB(r / (1.0 + r))
-            let pg = AdvancedHDRAlignment.linearToSRGB(g / (1.0 + g))
-            let pb = AdvancedHDRAlignment.linearToSRGB(b / (1.0 + b))
+            // Exposure-preserving highlight rolloff: linear [0, 0.8] stays un-darkened while HDR > 0.8 compresses smoothly into [0.8, 1.0].
+            func rolloff(_ c: Float) -> Float {
+                let v = max(0.0, c)
+                if v <= 0.8 { return v }
+                let excess = v - 0.8
+                return 0.8 + 0.2 * (excess / (0.2 + excess))
+            }
+            let pr = AdvancedHDRAlignment.linearToSRGB(rolloff(r))
+            let pg = AdvancedHDRAlignment.linearToSRGB(rolloff(g))
+            let pb = AdvancedHDRAlignment.linearToSRGB(rolloff(b))
             preview[i * 4] = UInt8((min(max(pr, 0.0), 1.0) * 255.0).rounded())
             preview[i * 4 + 1] = UInt8((min(max(pg, 0.0), 1.0) * 255.0).rounded())
             preview[i * 4 + 2] = UInt8((min(max(pb, 0.0), 1.0) * 255.0).rounded())

@@ -376,7 +376,32 @@ public actor ThreeBandSkinFilterEngine {
             }
         }
 
-        // Upsample (a, b) bilinearly and apply q = a * I + b at full resolution
+        // Box-average (a, b) over [-r, r] on subsampled grid (He et al. Guided Filter Step 4)
+        var meanA = [Float](repeating: 0.0, count: subCount * 4)
+        var meanB = [Float](repeating: 0.0, count: subCount * 4)
+        for y in 0..<subHeight {
+            for x in 0..<subWidth {
+                var sAR: Float = 0, sAG: Float = 0, sAB: Float = 0
+                var sBR: Float = 0, sBG: Float = 0, sBB: Float = 0
+                var cnt: Float = 0
+                for dy in -r...r {
+                    let ny = min(max(y + dy, 0), subHeight - 1)
+                    for dx in -r...r {
+                        let nx = min(max(x + dx, 0), subWidth - 1)
+                        let sIdx = (ny * subWidth + nx) * 4
+                        sAR += coeffA[sIdx]; sAG += coeffA[sIdx + 1]; sAB += coeffA[sIdx + 2]
+                        sBR += coeffB[sIdx]; sBG += coeffB[sIdx + 1]; sBB += coeffB[sIdx + 2]
+                        cnt += 1
+                    }
+                }
+                let inv = 1.0 / max(cnt, 1.0)
+                let oIdx = (y * subWidth + x) * 4
+                meanA[oIdx] = sAR * inv; meanA[oIdx + 1] = sAG * inv; meanA[oIdx + 2] = sAB * inv; meanA[oIdx + 3] = 1.0
+                meanB[oIdx] = sBR * inv; meanB[oIdx + 1] = sBG * inv; meanB[oIdx + 2] = sBB * inv; meanB[oIdx + 3] = 1.0
+            }
+        }
+
+        // Upsample (meanA, meanB) bilinearly and apply q = meanA * I + meanB at full resolution
         var out = [Float](repeating: 0.0, count: fullWidth * fullHeight * 4)
         let scaleX = Float(max(subWidth, 1) - 1) / Float(max(fullWidth, 2) - 1)
         let scaleY = Float(max(subHeight, 1) - 1) / Float(max(fullHeight, 2) - 1)
@@ -385,8 +410,8 @@ public actor ThreeBandSkinFilterEngine {
             let sy = Float(y) * scaleY
             for x in 0..<fullWidth {
                 let sx = Float(x) * scaleX
-                let (aR, aG, aB) = sampleBilinearRGB(coeffA, width: subWidth, height: subHeight, fx: sx, fy: sy)
-                let (bR, bG, bB) = sampleBilinearRGB(coeffB, width: subWidth, height: subHeight, fx: sx, fy: sy)
+                let (aR, aG, aB) = sampleBilinearRGB(meanA, width: subWidth, height: subHeight, fx: sx, fy: sy)
+                let (bR, bG, bB) = sampleBilinearRGB(meanB, width: subWidth, height: subHeight, fx: sx, fy: sy)
                 let idx = (y * fullWidth + x) * 4
                 out[idx] = max(aR * fullRGBA[idx] + bR, 0.0)
                 out[idx + 1] = max(aG * fullRGBA[idx + 1] + bG, 0.0)
@@ -489,11 +514,27 @@ public actor ThreeBandSkinFilterEngine {
             let blemishR = fineR - baseR, blemishG = fineG - baseG, blemishB = fineB - baseB
             let poreR = srcR - fineR, poreG = srcG - fineG, poreB = srcB - fineB
 
-            let baseLuma = 0.2126 * baseR + 0.7152 * baseG + 0.0722 * baseB
-            let baseMix = min(max(parameters.baseSmoothing, 0.0), 1.0) * effect * 0.12
-            let adjBaseR = baseR + (baseLuma - baseR) * baseMix
-            let adjBaseG = baseG + (baseLuma - baseG) * baseMix
-            let adjBaseB = baseB + (baseLuma - baseB) * baseMix
+            // True spatial low-frequency base smoothing (5x5 strided spatial average of coarseGuided)
+            let px = i % width
+            let py = i / width
+            var sbR: Float = 0, sbG: Float = 0, sbB: Float = 0
+            var sbCnt: Float = 0
+            for dy in -2...2 {
+                let ny = min(max(py + dy * 2, 0), height - 1)
+                for dx in -2...2 {
+                    let nx = min(max(px + dx * 2, 0), width - 1)
+                    let nIdx = (ny * width + nx) * 4
+                    sbR += coarseGuided[nIdx]
+                    sbG += coarseGuided[nIdx + 1]
+                    sbB += coarseGuided[nIdx + 2]
+                    sbCnt += 1
+                }
+            }
+            let invSB = 1.0 / max(sbCnt, 1.0)
+            let baseMix = min(max(parameters.baseSmoothing, 0.0), 1.0) * effect
+            let adjBaseR = baseR + (sbR * invSB - baseR) * baseMix
+            let adjBaseG = baseG + (sbG * invSB - baseG) * baseMix
+            let adjBaseB = baseB + (sbB * invSB - baseB) * baseMix
 
             let blemishGain = 1.0 - min(max(parameters.blemishReduction, 0.0), 1.0) * effect
             let poreGain = 1.0 + (min(max(parameters.poreRetention, 0.0), 1.25) - 1.0) * effect

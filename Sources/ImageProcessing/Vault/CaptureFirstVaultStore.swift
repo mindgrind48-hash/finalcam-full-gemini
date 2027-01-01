@@ -3,6 +3,17 @@ import Foundation
 /// Actor managing the Capture-First Merge-Later Vault on disk.
 /// Immediately persists HEIC, DNG, burst frames, and auxiliary sidecars before background merging,
 /// supports crash recovery of interrupted merges, and selects optimal burst reference frames.
+public enum CaptureVaultError: Error, LocalizedError, Sendable, Equatable {
+    case reservedFilename(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .reservedFilename(let name):
+            return "Filename '\(name)' is reserved by the Capture Vault."
+        }
+    }
+}
+
 public actor CaptureFirstVaultStore {
     private let rootDirectory: URL
     private let encoder: JSONEncoder
@@ -48,6 +59,12 @@ public actor CaptureFirstVaultStore {
         clippedHighlightFraction: Float? = nil
     ) throws -> CaptureVaultBundleManifest {
         let safeName = URL(fileURLWithPath: filename).lastPathComponent
+        guard !safeName.isEmpty,
+              safeName != ".",
+              safeName != "..",
+              safeName.lowercased() != "manifest.json" else {
+            throw CaptureVaultError.reservedFilename(filename)
+        }
         let fileURL = bundleDirectory(for: bundleID).appendingPathComponent(safeName, isDirectory: false)
         try data.write(to: fileURL, options: [.atomic])
 
@@ -125,12 +142,17 @@ public actor CaptureFirstVaultStore {
         for dirURL in contents {
             let id = dirURL.lastPathComponent
             guard FileManager.default.fileExists(atPath: manifestURL(for: id).path) else { continue }
-            var manifest = try loadManifest(bundleID: id)
-            if manifest.status == .merging {
-                manifest.status = .capturedPendingMerge
-                manifest.lastErrorMessage = "Recovered interrupted background merge."
-                try writeManifest(manifest)
-                recoveredIDs.append(id)
+            do {
+                var manifest = try loadManifest(bundleID: id)
+                if manifest.status == .merging {
+                    manifest.status = .capturedPendingMerge
+                    manifest.lastErrorMessage = "Recovered interrupted background merge."
+                    try writeManifest(manifest)
+                    recoveredIDs.append(id)
+                }
+            } catch {
+                // Skip damaged/corrupted vault manifests so one bad record never blocks recovery of healthy bundles.
+                continue
             }
         }
         return recoveredIDs.sorted()
@@ -141,15 +163,17 @@ public actor CaptureFirstVaultStore {
     @discardableResult
     public func runBackgroundMerge(
         bundleID: String,
+        outputFileExtension: String? = nil,
         mergeOperation: @Sendable (CaptureVaultBundleManifest) async throws -> Data
     ) async throws -> CaptureVaultBundleManifest {
         var manifest = try updateStatus(bundleID: bundleID, status: .merging, errorMessage: nil)
         do {
             let mergedData = try await mergeOperation(manifest)
+            let ext = Self.resolveExtension(override: outputFileExtension, data: mergedData)
             manifest = try storeAsset(
                 bundleID: bundleID,
                 role: .mergedOutput,
-                filename: "merged_output.heic",
+                filename: "merged_output.\(ext)",
                 data: mergedData
             )
             return try updateStatus(bundleID: bundleID, status: .mergedReady, errorMessage: nil)
@@ -157,6 +181,17 @@ public actor CaptureFirstVaultStore {
             _ = try? updateStatus(bundleID: bundleID, status: .failedRecoverable, errorMessage: error.localizedDescription)
             throw error
         }
+    }
+
+    private static func resolveExtension(override: String?, data: Data) -> String {
+        if let override {
+            let cleaned = override.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased()
+            if !cleaned.isEmpty { return cleaned }
+        }
+        if data.count >= 2 && data[0] == 0xFF && data[1] == 0xD8 { return "jpg" }
+        if data.count >= 4 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 { return "png" }
+        if data.count >= 4 && ((data[0] == 0x49 && data[1] == 0x49) || (data[0] == 0x4D && data[1] == 0x4D)) { return "dng" }
+        return "heic"
     }
 
     /// Deletes a capture bundle cleanly from disk.

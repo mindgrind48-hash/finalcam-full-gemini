@@ -1,7 +1,8 @@
 import Foundation
 import CoreGraphics
 import CoreVideo
-import Vision
+@preconcurrency import ImageIO
+@preconcurrency import Vision
 
 /// A normalized 2D image-space landmark point in `[0.0, 1.0]^2` with top-left origin `(0, 0)`
 /// so coordinates align directly with Metal textures and row-major pixel buffers.
@@ -99,15 +100,34 @@ public struct FacialLandmarkDetector: Sendable {
         )
     }
 
-    /// Runs `VNDetectFaceLandmarksRequest` synchronously on a `CGImage`.
-    public func detectLandmarks(in cgImage: CGImage) throws -> [DetectedFaceLandmarks] {
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+    /// Runs `VNDetectFaceLandmarksRequest` synchronously on a `CGImage` with EXIF orientation support.
+    public func detectLandmarks(
+        in cgImage: CGImage,
+        orientation: CGImagePropertyOrientation = .up
+    ) throws -> [DetectedFaceLandmarks] {
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
         return try runRequest(with: handler)
     }
 
-    /// Runs `VNDetectFaceLandmarksRequest` synchronously on a `CVPixelBuffer`.
-    public func detectLandmarks(in pixelBuffer: CVPixelBuffer) throws -> [DetectedFaceLandmarks] {
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, options: [:])
+    /// Runs `VNDetectFaceLandmarksRequest` synchronously on a `CVPixelBuffer` with EXIF orientation support.
+    public func detectLandmarks(
+        in pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation = .up
+    ) throws -> [DetectedFaceLandmarks] {
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
+        return try runRequest(with: handler)
+    }
+
+    /// Runs `VNDetectFaceLandmarksRequest` directly on encoded image data, reading its EXIF orientation automatically.
+    public func detectLandmarks(in imageData: Data) throws -> [DetectedFaceLandmarks] {
+        var orientation: CGImagePropertyOrientation = .up
+        if let src = CGImageSourceCreateWithData(imageData as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let raw = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value,
+           let parsed = CGImagePropertyOrientation(rawValue: raw) {
+            orientation = parsed
+        }
+        let handler = VNImageRequestHandler(data: imageData, orientation: orientation, options: [:])
         return try runRequest(with: handler)
     }
 

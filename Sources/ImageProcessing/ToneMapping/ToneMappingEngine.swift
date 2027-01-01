@@ -79,13 +79,18 @@ public actor ToneMappingEngine {
         }
 
         let start = ContinuousClock.now
+        var currentRGBA: [UInt8]
+        var currentW = width
+        var currentH = height
+        var execPath: MetalExecutionPath
+
         if !forceCPUFallback,
            let queue = commandQueue,
            let registry = shaderRegistry,
            let pool = resourcePool {
             do {
                 let pipeline = try registry.pipelineState(for: MetalKernelName.tonemapHDR.rawValue)
-                let rgba = try executeToneMapOnGPU(
+                currentRGBA = try executeToneMapOnGPU(
                     linearRGB: linearRGBFloats,
                     width: width,
                     height: height,
@@ -94,41 +99,61 @@ public actor ToneMappingEngine {
                     queue: queue,
                     pool: pool
                 )
-                return ToneMappedImageResult(
-                    rgbaBytes: rgba,
-                    width: width,
-                    height: height,
-                    curve: config.curve,
-                    didSupersample: false,
-                    deconvolutionIterations: 0,
-                    executionPath: .metalGPU,
-                    measuredMilliseconds: Self.millisecondsSince(start)
-                )
+                execPath = .metalGPU
             } catch {
-                let cpuRGBA = Self.executeToneMapOnCPU(linearRGB: linearRGBFloats, width: width, height: height, config: config)
-                return ToneMappedImageResult(
-                    rgbaBytes: cpuRGBA,
-                    width: width,
-                    height: height,
-                    curve: config.curve,
-                    didSupersample: false,
-                    deconvolutionIterations: 0,
-                    executionPath: .coreImageCPUFallback(reason: error.localizedDescription),
-                    measuredMilliseconds: Self.millisecondsSince(start)
-                )
+                currentRGBA = Self.executeToneMapOnCPU(linearRGB: linearRGBFloats, width: width, height: height, config: config)
+                execPath = .coreImageCPUFallback(reason: error.localizedDescription)
             }
+        } else {
+            currentRGBA = Self.executeToneMapOnCPU(linearRGB: linearRGBFloats, width: width, height: height, config: config)
+            let reason = forceCPUFallback ? "CPU fallback explicitly requested" : "Metal GPU unavailable"
+            execPath = .coreImageCPUFallback(reason: reason)
         }
 
-        let cpuRGBA = Self.executeToneMapOnCPU(linearRGB: linearRGBFloats, width: width, height: height, config: config)
-        let reason = forceCPUFallback ? "CPU fallback explicitly requested" : "Metal GPU unavailable"
+        // Honor 48 MP -> 24 MP Lanczos-2 supersampling when configured
+        let resolved = ToneMappingConfiguration.resolveSupersampledDimensions(
+            sourceWidth: currentW,
+            sourceHeight: currentH,
+            enable48To24MP: config.enable48To24MPSupersampling
+        )
+        var didSupersample = false
+        if resolved.didSupersample {
+            let resampled = try lanczos2Resample(
+                rgbaBytes: currentRGBA,
+                srcWidth: currentW,
+                srcHeight: currentH,
+                dstWidth: resolved.width,
+                dstHeight: resolved.height,
+                thermalState: thermalState
+            )
+            currentRGBA = resampled.rgbaBytes
+            currentW = resampled.width
+            currentH = resampled.height
+            didSupersample = true
+        }
+
+        // Honor 2-iteration damped Richardson-Lucy deconvolution when configured
+        var rlIterations = 0
+        if config.enableDeconvolution {
+            let sharpened = try dampedRichardsonLucy2Iterations(
+                rgbaBytes: currentRGBA,
+                width: currentW,
+                height: currentH,
+                damping: config.deconvolutionDamping,
+                thermalState: thermalState
+            )
+            currentRGBA = sharpened.rgbaBytes
+            rlIterations = sharpened.deconvolutionIterations
+        }
+
         return ToneMappedImageResult(
-            rgbaBytes: cpuRGBA,
-            width: width,
-            height: height,
+            rgbaBytes: currentRGBA,
+            width: currentW,
+            height: currentH,
             curve: config.curve,
-            didSupersample: false,
-            deconvolutionIterations: 0,
-            executionPath: .coreImageCPUFallback(reason: reason),
+            didSupersample: didSupersample,
+            deconvolutionIterations: rlIterations,
+            executionPath: execPath,
             measuredMilliseconds: Self.millisecondsSince(start)
         )
     }
@@ -542,12 +567,15 @@ public actor ToneMappingEngine {
             let g = linearRGB[i * 3 + 1] * gain
             let b = linearRGB[i * 3 + 2] * gain
 
-            let (mr, mg, mb): (Float, Float, Float)
+            let sr: Float
+            let sg: Float
+            let sb: Float
             switch config.curve {
             case .agXInspired:
-                (mr, mg, mb) = evaluateAgX(r: r, g: g, b: b, saturation: config.saturation)
+                // AgX contrast approximation already outputs display-encoded sRGB values.
+                (sr, sg, sb) = evaluateAgX(r: r, g: g, b: b, saturation: config.saturation)
             case .logLogisticSigmoid:
-                (mr, mg, mb) = evaluateLogLogistic(
+                let (mr, mg, mb) = evaluateLogLogistic(
                     r: r,
                     g: g,
                     b: b,
@@ -555,11 +583,14 @@ public actor ToneMappingEngine {
                     contrastSlope: config.contrastSlope,
                     saturation: config.saturation
                 )
+                sr = AdvancedHDRAlignment.linearToSRGB(mr)
+                sg = AdvancedHDRAlignment.linearToSRGB(mg)
+                sb = AdvancedHDRAlignment.linearToSRGB(mb)
             }
 
-            out[i * 4] = UInt8((AdvancedHDRAlignment.linearToSRGB(mr) * 255.0).rounded())
-            out[i * 4 + 1] = UInt8((AdvancedHDRAlignment.linearToSRGB(mg) * 255.0).rounded())
-            out[i * 4 + 2] = UInt8((AdvancedHDRAlignment.linearToSRGB(mb) * 255.0).rounded())
+            out[i * 4] = UInt8((min(max(sr, 0.0), 1.0) * 255.0).rounded())
+            out[i * 4 + 1] = UInt8((min(max(sg, 0.0), 1.0) * 255.0).rounded())
+            out[i * 4 + 2] = UInt8((min(max(sb, 0.0), 1.0) * 255.0).rounded())
             out[i * 4 + 3] = 255
         }
         return out
@@ -641,7 +672,8 @@ public actor ToneMappingEngine {
         let invClamp = 1.0 / maxRatioClamp
 
         for _ in 0..<2 {
-            var next = [Float](repeating: 0.0, count: count)
+            // Step 1: ratio = obs / (PSF * est)
+            var ratioField = [Float](repeating: 1.0, count: count)
             for y in 0..<height {
                 let ym = max(y - 1, 0)
                 let yp = min(y + 1, height - 1)
@@ -656,8 +688,28 @@ public actor ToneMappingEngine {
                              est[(ym * width + x) * 3 + c] + est[(yp * width + x) * 3 + c]) * 0.125 +
                             (est[(ym * width + xm) * 3 + c] + est[(ym * width + xp) * 3 + c] +
                              est[(yp * width + xm) * 3 + c] + est[(yp * width + xp) * 3 + c]) * 0.0625
-                        let ratio = min(max(obs[cBase + c] / max(blur, 1e-4), invClamp), maxRatioClamp)
-                        let update = 1.0 + (ratio - 1.0) * damping
+                        ratioField[cBase + c] = min(max(obs[cBase + c] / max(blur, 1e-4), invClamp), maxRatioClamp)
+                    }
+                }
+            }
+
+            // Step 2: Second blur pass — convolve ratioField with symmetric PSF^T before multiplicative update
+            var next = [Float](repeating: 0.0, count: count)
+            for y in 0..<height {
+                let ym = max(y - 1, 0)
+                let yp = min(y + 1, height - 1)
+                for x in 0..<width {
+                    let xm = max(x - 1, 0)
+                    let xp = min(x + 1, width - 1)
+                    let cBase = (y * width + x) * 3
+                    for c in 0..<3 {
+                        let corr =
+                            ratioField[cBase + c] * 0.25 +
+                            (ratioField[(y * width + xm) * 3 + c] + ratioField[(y * width + xp) * 3 + c] +
+                             ratioField[(ym * width + x) * 3 + c] + ratioField[(yp * width + x) * 3 + c]) * 0.125 +
+                            (ratioField[(ym * width + xm) * 3 + c] + ratioField[(ym * width + xp) * 3 + c] +
+                             ratioField[(yp * width + xm) * 3 + c] + ratioField[(yp * width + xp) * 3 + c]) * 0.0625
+                        let update = 1.0 + (corr - 1.0) * damping
                         next[cBase + c] = min(max(est[cBase + c] * update, 0.0), 1.0)
                     }
                 }

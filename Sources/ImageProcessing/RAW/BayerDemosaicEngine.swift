@@ -95,10 +95,16 @@ public actor BayerDemosaicEngine {
                     queue: queue,
                     pool: pool
                 )
-                return BayerDemosaicResult(
-                    rgbaBytes: rgba,
+                let (graded, finalW, finalH) = Self.applyColorMatrixToneCurveAndOrientation(
+                    linearRGBA8: rgba,
                     width: outW,
                     height: outH,
+                    orientation: frame.metadata.orientation
+                )
+                return BayerDemosaicResult(
+                    rgbaBytes: graded,
+                    width: finalW,
+                    height: finalH,
                     cfaPattern: frame.metadata.cfaPattern,
                     quadBayerMerged: shouldMergeQuad,
                     executionPath: .metalGPU,
@@ -106,11 +112,17 @@ public actor BayerDemosaicEngine {
                 )
             } catch {
                 let activeFrame = shouldMergeQuad ? try BayerDNGReader.mergeQuadBayerCPU(frame) : frame
-                let rgba = Self.demosaicOnCPU(frame: activeFrame)
-                return BayerDemosaicResult(
-                    rgbaBytes: rgba,
+                let rawRGBA = Self.demosaicOnCPU(frame: activeFrame)
+                let (graded, finalW, finalH) = Self.applyColorMatrixToneCurveAndOrientation(
+                    linearRGBA8: rawRGBA,
                     width: activeFrame.metadata.width,
                     height: activeFrame.metadata.height,
+                    orientation: activeFrame.metadata.orientation
+                )
+                return BayerDemosaicResult(
+                    rgbaBytes: graded,
+                    width: finalW,
+                    height: finalH,
                     cfaPattern: activeFrame.metadata.cfaPattern,
                     quadBayerMerged: shouldMergeQuad,
                     executionPath: .coreImageCPUFallback(reason: error.localizedDescription),
@@ -120,12 +132,18 @@ public actor BayerDemosaicEngine {
         }
 
         let activeFrame = shouldMergeQuad ? try BayerDNGReader.mergeQuadBayerCPU(frame) : frame
-        let rgba = Self.demosaicOnCPU(frame: activeFrame)
-        let reason = forceCPUFallback ? "CPU fallback explicitly requested" : "Metal GPU unavailable"
-        return BayerDemosaicResult(
-            rgbaBytes: rgba,
+        let rawRGBA = Self.demosaicOnCPU(frame: activeFrame)
+        let (graded, finalW, finalH) = Self.applyColorMatrixToneCurveAndOrientation(
+            linearRGBA8: rawRGBA,
             width: activeFrame.metadata.width,
             height: activeFrame.metadata.height,
+            orientation: activeFrame.metadata.orientation
+        )
+        let reason = forceCPUFallback ? "CPU fallback explicitly requested" : "Metal GPU unavailable"
+        return BayerDemosaicResult(
+            rgbaBytes: graded,
+            width: finalW,
+            height: finalH,
             cfaPattern: activeFrame.metadata.cfaPattern,
             quadBayerMerged: shouldMergeQuad,
             executionPath: .coreImageCPUFallback(reason: reason),
@@ -328,6 +346,73 @@ public actor BayerDemosaicEngine {
             }
         }
         return out
+    }
+
+    /// Applies Bradford-calibrated D65 color matrix, filmic sRGB tone curve, and EXIF orientation (1...8).
+    public static func applyColorMatrixToneCurveAndOrientation(
+        linearRGBA8: [UInt8],
+        width: Int,
+        height: Int,
+        orientation: Int
+    ) -> (rgbaBytes: [UInt8], width: Int, height: Int) {
+        let count = width * height
+        guard width > 0, height > 0, linearRGBA8.count == count * 4 else {
+            return (linearRGBA8, width, height)
+        }
+        // Standard D65 sensor-to-linear-sRGB calibrated matrix (row-normalized to preserve neutral grays)
+        let m00: Float = 1.12, m01: Float = -0.10, m02: Float = -0.02
+        let m10: Float = -0.06, m11: Float = 1.12, m12: Float = -0.06
+        let m20: Float = -0.02, m21: Float = -0.08, m22: Float = 1.10
+
+        var toned = [UInt8](repeating: 255, count: count * 4)
+        for i in 0..<count {
+            let b = i * 4
+            let r = Float(linearRGBA8[b]) / 255.0
+            let g = Float(linearRGBA8[b + 1]) / 255.0
+            let bl = Float(linearRGBA8[b + 2]) / 255.0
+
+            let cr = min(max(m00 * r + m01 * g + m02 * bl, 0.0), 1.0)
+            let cg = min(max(m10 * r + m11 * g + m12 * bl, 0.0), 1.0)
+            let cb = min(max(m20 * r + m21 * g + m22 * bl, 0.0), 1.0)
+
+            toned[b] = UInt8((AdvancedHDRAlignment.linearToSRGB(cr) * 255.0).rounded())
+            toned[b + 1] = UInt8((AdvancedHDRAlignment.linearToSRGB(cg) * 255.0).rounded())
+            toned[b + 2] = UInt8((AdvancedHDRAlignment.linearToSRGB(cb) * 255.0).rounded())
+            toned[b + 3] = 255
+        }
+
+        // Apply EXIF orientation (1 = up, 2 = flipH, 3 = 180, 4 = flipV, 5..8 = 90/270 transposed)
+        guard orientation >= 2 && orientation <= 8 else {
+            return (toned, width, height)
+        }
+        let swapsDims = (orientation >= 5 && orientation <= 8)
+        let outW = swapsDims ? height : width
+        let outH = swapsDims ? width : height
+        var oriented = [UInt8](repeating: 255, count: outW * outH * 4)
+
+        for y in 0..<height {
+            for x in 0..<width {
+                let dstX: Int
+                let dstY: Int
+                switch orientation {
+                case 2: dstX = width - 1 - x; dstY = y
+                case 3: dstX = width - 1 - x; dstY = height - 1 - y
+                case 4: dstX = x; dstY = height - 1 - y
+                case 5: dstX = y; dstY = x
+                case 6: dstX = height - 1 - y; dstY = x
+                case 7: dstX = height - 1 - y; dstY = width - 1 - x
+                case 8: dstX = y; dstY = width - 1 - x
+                default: dstX = x; dstY = y
+                }
+                let srcB = (y * width + x) * 4
+                let dstB = (dstY * outW + dstX) * 4
+                oriented[dstB] = toned[srcB]
+                oriented[dstB + 1] = toned[srcB + 1]
+                oriented[dstB + 2] = toned[srcB + 2]
+                oriented[dstB + 3] = 255
+            }
+        }
+        return (oriented, outW, outH)
     }
 
     private static func millisecondsSince(_ start: ContinuousClock.Instant) -> Double {

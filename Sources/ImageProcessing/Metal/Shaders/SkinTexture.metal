@@ -104,8 +104,26 @@ kernel void finalcam_guided_filter_apply(
     float sx = float(gid.x) * scaleX;
     float sy = float(gid.y) * scaleY;
 
-    float3 meanA = finalcam_sample_bilinear_rgb(coeffA, u.subWidth, u.subHeight, sx, sy);
-    float3 meanB = finalcam_sample_bilinear_rgb(coeffB, u.subWidth, u.subHeight, sx, sy);
+    // Box-average (a, b) over [-r, r] on the subsampled grid (He et al. Guided Filter Step 4)
+    int r = max(u.radius, 1);
+    int cx = clamp(int(round(sx)), 0, int(u.subWidth) - 1);
+    int cy = clamp(int(round(sy)), 0, int(u.subHeight) - 1);
+    float3 sumA = float3(0.0f);
+    float3 sumB = float3(0.0f);
+    float cnt = 0.0f;
+    for (int dy = -r; dy <= r; ++dy) {
+        int ny = clamp(cy + dy, 0, int(u.subHeight) - 1);
+        for (int dx = -r; dx <= r; ++dx) {
+            int nx = clamp(cx + dx, 0, int(u.subWidth) - 1);
+            uint sIdx = uint(ny) * u.subWidth + uint(nx);
+            sumA += coeffA[sIdx].rgb;
+            sumB += coeffB[sIdx].rgb;
+            cnt += 1.0f;
+        }
+    }
+    float invCnt = 1.0f / max(cnt, 1.0f);
+    float3 meanA = sumA * invCnt;
+    float3 meanB = sumB * invCnt;
 
     uint idx = gid.y * u.fullWidth + gid.x;
     float4 src = fullInput[idx];
@@ -146,9 +164,21 @@ kernel void finalcam_skin_three_band_reconstruct(
     float3 blemishBand = fine - coarse;
     float3 poreBand = src.rgb - fine;
 
-    // Gentle base evening blends low-frequency chroma unevenness slightly toward neutral local luminance
-    float baseLuma = dot(baseBand, float3(0.2126f, 0.7152f, 0.0722f));
-    float3 adjustedBase = mix(baseBand, mix(baseBand, float3(baseLuma), 0.12f), clamp(u.baseSmoothing, 0.0f, 1.0f) * effect);
+    // True spatial low-frequency base smoothing (5x5 spatial blur of coarse baseBand, preserving skin hue/chroma)
+    float3 smoothBaseSum = float3(0.0f);
+    float smoothBaseCnt = 0.0f;
+    int px = int(gid.x);
+    int py = int(gid.y);
+    for (int dy = -2; dy <= 2; ++dy) {
+        int ny = clamp(py + dy * 2, 0, int(u.height) - 1);
+        for (int dx = -2; dx <= 2; ++dx) {
+            int nx = clamp(px + dx * 2, 0, int(u.width) - 1);
+            smoothBaseSum += coarseGuided[uint(ny) * u.width + uint(nx)].rgb;
+            smoothBaseCnt += 1.0f;
+        }
+    }
+    float3 smoothedBase = smoothBaseSum / max(smoothBaseCnt, 1.0f);
+    float3 adjustedBase = mix(baseBand, smoothedBase, clamp(u.baseSmoothing, 0.0f, 1.0f) * effect);
 
     // Blemish band attenuation suppresses mid-frequency uneven blotches without flattening pores
     float blemishGain = 1.0f - clamp(u.blemishReduction, 0.0f, 1.0f) * effect;

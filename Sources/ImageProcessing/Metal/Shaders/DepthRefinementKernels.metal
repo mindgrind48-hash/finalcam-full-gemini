@@ -34,9 +34,16 @@ static inline float sampleDepthBilinear(
     float d01 = depthTex.read(uint2(x0, y1)).r;
     float d11 = depthTex.read(uint2(x1, y1)).r;
 
-    float top = mix(d00, d10, tx);
-    float bot = mix(d01, d11, tx);
-    return mix(top, bot, ty);
+    // Exclude invalid/missing depth samples (<= 0 or NaN) from bilinear interpolation
+    float w00 = (isfinite(d00) && d00 > 1e-5f) ? ((1.0f - tx) * (1.0f - ty)) : 0.0f;
+    float w10 = (isfinite(d10) && d10 > 1e-5f) ? (tx * (1.0f - ty)) : 0.0f;
+    float w01 = (isfinite(d01) && d01 > 1e-5f) ? ((1.0f - tx) * ty) : 0.0f;
+    float w11 = (isfinite(d11) && d11 > 1e-5f) ? (tx * ty) : 0.0f;
+    float wSum = w00 + w10 + w01 + w11;
+    if (wSum <= 1e-6f) {
+        return -1.0f; // sentinel: missing depth
+    }
+    return (d00 * w00 + d10 * w10 + d01 * w01 + d11 * w11) / wSum;
 }
 
 /// Edge-aware joint-bilateral depth upsampling and refinement guided by RGB color and optional portrait matte.
@@ -86,6 +93,9 @@ kernel void finalcam_joint_bilateral_depth(
             }
 
             float dSample = sampleDepthBilinear(rawDepthTex, u, v, params.depthWidth, params.depthHeight);
+            if (!isfinite(dSample) || dSample <= 1e-5f) {
+                continue;
+            }
             float w = spatialW * colorW * matteW;
             sumDepth += dSample * w;
             sumWeight += w;
