@@ -18,6 +18,7 @@ public struct RootShellView: View {
     @State private var cameraViewModel = CameraViewModel()
     @State private var thermalPolicy: ThermalPolicy = ThermalPolicy.current()
     @State private var isShowingGallery: Bool = false
+    @State private var isShowingModelLab: Bool = false
     @State private var activeDrawer: CameraControlDrawer? = nil
 
     public init(permissions: PermissionManager) {
@@ -53,6 +54,9 @@ public struct RootShellView: View {
         }
         .sheet(isPresented: $isShowingGallery) {
             BasicGalleryView(libraryService: cameraViewModel.libraryService)
+        }
+        .sheet(isPresented: $isShowingModelLab) {
+            ModelLabView()
         }
     }
 
@@ -215,6 +219,18 @@ public struct RootShellView: View {
                         .padding(.vertical, 6)
                         .background(.black.opacity(0.55), in: Capsule())
                 }
+
+                Button {
+                    isShowingModelLab = true
+                } label: {
+                    Text("Lab")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.55), in: Capsule())
+                }
+                .accessibilityLabel("Open Model Lab")
 
                 captureModeSwitcher
             }

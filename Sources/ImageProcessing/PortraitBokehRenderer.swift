@@ -2,6 +2,7 @@ import CoreGraphics
 @preconcurrency import CoreImage
 @preconcurrency import CoreImage.CIFilterBuiltins
 import Foundation
+import ImageIO
 import Metal
 import SharedCore
 
@@ -87,7 +88,7 @@ public actor PortraitBokehActor {
         guard let jpegData = ciContext.jpegRepresentation(
             of: outputImage,
             colorSpace: displayP3ColorSpace,
-            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]
+            options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
         ) else {
             return nil
         }

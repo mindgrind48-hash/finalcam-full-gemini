@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Normalized 2D coordinate in `0.0...1.0` camera sensor/device space.

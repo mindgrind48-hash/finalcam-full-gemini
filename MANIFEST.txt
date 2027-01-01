@@ -24,6 +24,7 @@ Sources/FinalCam/Gallery/PhotoLibraryService.swift
 Sources/FinalCam/Permissions/PermissionGateView.swift
 Sources/FinalCam/Permissions/PermissionManager.swift
 Sources/FinalCam/Resources/Info.plist
+Sources/FinalCam/Views/ModelLabView.swift
 Sources/FinalCam/Views/RootShellView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
@@ -35,6 +36,9 @@ Sources/ImageProcessing/PortraitBokehRenderer.swift
 Sources/ImageProcessing/PortraitModels.swift
 Sources/ImageProcessing/ProcessingPreset.swift
 Sources/ImageProcessing/VisionPortraitMattingEngine.swift
+Sources/ModelLab/ModelDownloadManager.swift
+Sources/ModelLab/ModelManifest.swift
+Sources/ModelLab/SequentialModelRunner.swift
 Sources/SharedCore/AppLogger.swift
 Sources/SharedCore/CameraError.swift
 Sources/SharedCore/ThermalPolicy.swift
@@ -49,6 +53,7 @@ Tests/FinalCamTests/CameraVideoTests.swift
 Tests/FinalCamTests/CameraZoomTests.swift
 Tests/FinalCamTests/HDRNightTests.swift
 Tests/FinalCamTests/ImageProcessingTests.swift
+Tests/FinalCamTests/ModelLabTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift

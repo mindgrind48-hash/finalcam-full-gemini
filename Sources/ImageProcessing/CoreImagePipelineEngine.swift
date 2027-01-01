@@ -2,6 +2,7 @@
 @preconcurrency import CoreImage.CIFilterBuiltins
 import CoreGraphics
 import Foundation
+import ImageIO
 import Metal
 import SharedCore
 
@@ -165,7 +166,7 @@ public actor ImageProcessingActor {
         return ciContext.jpegRepresentation(
             of: processed,
             colorSpace: displayP3ColorSpace,
-            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]
+            options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
         )
     }
 

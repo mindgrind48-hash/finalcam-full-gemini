@@ -2,6 +2,7 @@ import CoreGraphics
 @preconcurrency import CoreImage
 @preconcurrency import CoreImage.CIFilterBuiltins
 import Foundation
+import ImageIO
 import Metal
 import SharedCore
 
@@ -107,7 +108,7 @@ public actor HDRNightFusionActor {
         guard let jpegData = ciContext.jpegRepresentation(
             of: fused,
             colorSpace: displayP3ColorSpace,
-            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]
+            options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
         ) else {
             return nil
         }
@@ -181,7 +182,7 @@ public actor HDRNightFusionActor {
         guard let jpegData = ciContext.jpegRepresentation(
             of: accumulated,
             colorSpace: displayP3ColorSpace,
-            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]
+            options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
         ) else {
             return nil
         }

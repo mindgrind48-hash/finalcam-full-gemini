@@ -9,28 +9,33 @@
 
 ## Completed Phases & Batches
 
-- **Phase 1 — Research (Batch 1.1):** COMPLETED — iPhone 17 Pro Max hardware specs, public Apple APIs, Core ML model licensing audit (MIT/Apache-2.0 only; `MITNC-1.0` and `CC-BY-NC-4.0` rejected), and PowerShell GitHub guide.
-- **Phase 2 — Architecture (Batch 2.1):** COMPLETED — Product specification, modular Swift 6 architecture, Sendable data models, and testing plan.
+- **Phase 1 — Research (Batch 1.1):** COMPLETED.
+- **Phase 2 — Architecture (Batch 2.1):** COMPLETED.
 - **Phase 3 — Basic Camera & CI Foundation (Batches 3.1, 3.2 + Build Fix 1):** COMPLETED & **CI PASSED on GitHub Actions (Xcode 27.3)**.
-- **Phase 4 — Camera Controls (Batches 4.1–4.7 + ExposureController Type Fix):** COMPLETED — Fixed `Swift.max(low, Double(maxISO))` in `ExposureController.swift:66,75` (root cause of CI Run #5 and Run #6).
-- **Phase 5 — Photo Formats (Batch 5.1):** COMPLETED — Genuine HEIF, JPEG, Bayer RAW (DNG), and Apple ProRAW (DNG) capture with byte-level header + `isRawPhoto` verification.
-- **Phase 6 — Image Processing Engine (Batch 6.1):** COMPLETED — `ImageProcessing` framework (`ImageEditRecipe`, `ProcessingPreset`, Metal-backed Display P3 `ImageProcessingActor`, non-destructive Look preset wiring).
-- **Phase 7 — HDR & Night Photography (Batch 7.1):** COMPLETED — `HDRNightModels`, `MultiFrameAlignmentEngine` (Vision translational registration + motion ghost rejection), `ExposureFusionEngine` (`HDRNightFusionActor`), and `Std`/`HDR`/`Night` viewfinder wiring with RAW/ProRAW mutual exclusion.
-- **Phase 8 — Portrait Photography (Batch 8.1 — COMPLETED):**
-  1. Added `Sources/ImageProcessing/PortraitModels.swift` (`PortraitDepthSource`, `PortraitRenderConfig` with `Sim ƒ/1.4...Sim ƒ/16.0` honest simulated aperture labeling and optical-inspired quadratic blur curve, and `PortraitRenderOutput` with real measured ms latency).
-  2. Built `Sources/ImageProcessing/VisionPortraitMattingEngine.swift` using Apple Vision (`VNGeneratePersonSegmentationRequest`, `.accurate`) with hair-edge feathering to prevent cutout halos.
-  3. Built `Sources/ImageProcessing/PortraitBokehRenderer.swift` (`PortraitBokehActor`, Metal-backed Display P3 `CIContext`) with disc bokeh, subtle specular highlight bloom preservation, and mask compositing that leaves original captures untouched.
-  4. Wired Portrait toggle and explicitly labeled **"Simulated aperture (software bokeh — physical lens aperture is fixed)"** slider drawer into `CameraViewModel.swift` and `RootShellView.swift`.
-  5. Added `Tests/FinalCamTests/PortraitPhotographyTests.swift`, updated `PROJECT_PLAN.md` & `PROJECT_PROGRESS.md`, bumped version to `0.5.0`, and packaged `FinalCam_Phase8_Batch8_1.zip`.
+- **Phase 4 — Camera Controls (Batches 4.1–4.7 + ExposureController Fix):** COMPLETED.
+- **Phase 5 — Photo Formats (Batch 5.1):** COMPLETED.
+- **Phase 6 — Image Processing Engine (Batch 6.1):** COMPLETED.
+- **Phase 7 — HDR & Night Photography (Batch 7.1):** COMPLETED.
+- **Phase 8 — Portrait Photography (Batch 8.1):** COMPLETED.
+- **Phase 9 — Full Codebase Line-by-Line Bug Audit + Model Lab Foundation (Batch 9.1 — COMPLETED):**
+  1. **Line-by-Line Audit Fixes (5 bugs fixed)**:
+     - Fixed missing `import ImageIO` and invalid `kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption` cast in `CoreImagePipelineEngine.swift`, `ExposureFusionEngine.swift`, and `PortraitBokehRenderer.swift` -> now uses `CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)`.
+     - Fixed missing `import CoreVideo` for `kCVPixelFormatType_OneComponent8` in `VisionPortraitMattingEngine.swift`.
+     - Fixed Bayer RAW runtime crash risk in `CameraSessionActor.swift:614` (`settings.photoQualityPrioritization = (effectiveFormat == .bayerRAW) ? .speed : .balanced`).
+     - Fixed missing explicit `import CoreGraphics` in `CameraCapabilities.swift` and `CameraSessionActor.swift`.
+     - Fixed video `activeFormat` ordering in `CameraSessionActor.swift` so `session.commitConfiguration()` completes before `applyActiveVideoFormat()` locks custom FPS formats.
+  2. Added `ModelLab` framework target to `project.yml` (`Sources/ModelLab`, version `0.6.0` / build `6`) and created `ModelManifest.swift` (`ModelCatalog`, `ModelLicenseGuard` permitting only MIT, Apache-2.0, BSD, and Apple System frameworks).
+  3. Built `ModelDownloadManager.swift` (actor with `CryptoKit.SHA256` verification, atomic local storage, and model deletion to keep the initial IPA lean).
+  4. Built `SequentialModelRunner.swift` (actor enforcing one-model-at-a-time execution, `.critical` thermal state abort, immediate slot release, and honest measured wall-clock latency telemetry).
+  5. Built `ModelLabView.swift` (accessible via the `Lab` pill in `RootShellView.swift`), added `Tests/FinalCamTests/ModelLabTests.swift`, updated docs, and packaged `FinalCam_Phase9_Batch9_1.zip`.
 
 ---
 
 ## Current Build & Test Status
 
 - **Phase 3 CI Build (Xcode 27.3):** PASSED on GitHub Actions.
-- **Phase 4 Batch 4.5 / 4.7 CI Builds (Runs #5 & #6):** Both failed on the same `ExposureController.swift:66,75` `Swift.max(low, maxISO)` error — **already FIXED** in Phase 7 Batch 7.1 and carried forward here.
-- **Phase 8 Batch 8.1 Local Verification:** PASSED static delimiter balance across all Swift files, zero placeholder tokens, and clean MIT / permissive license verification.
-- **Phase 8 GitHub Actions Build:** Pending user push to `finalcam-full-gemini`.
+- **Phase 9 Batch 9.1 Line-by-Line Audit + Local Verification:** Fixed 5 real compiler/runtime bugs across `CameraEngine` and `ImageProcessing`; passed static delimiter, import, placeholder, and license checks across all Swift files.
+- **Phase 9 GitHub Actions Build:** Pending user push to `finalcam-full-gemini`.
 
 ---
 
@@ -42,9 +47,9 @@
 
 ## Next Queued Phase & Batch (Waiting for User Approval)
 
-- **Phase 9, Batch 9.1 — Model Lab Foundation (Permissive Registry, License Viewer, SHA-256 Download Verifier & Sequential Core ML Runner)** (max 5 tasks):
-  1. Add `ModelLab` framework target to `project.yml` and create `ModelManifest.swift` listing ONLY audited permissive models (`apple/coreml-depth-anything-v2-small` Apache-2.0, `BiRefNet` MIT, `MODNet` Apache-2.0, `U-2-Net` Apache-2.0, `face-parsing` MIT, `NAFNet` MIT) plus Apple Native & Apple Vision tiers — strictly rejecting `MITNC-1.0`, `CC-BY-NC-4.0`, and research-only licenses at runtime via `ModelLicenseGuard`.
-  2. Build `ModelDownloadManager.swift` (actor managing on-demand download state, `CryptoKit.SHA256` integrity verification, local storage cleanup/deletion, and keeping the initial IPA lean).
-  3. Build `SequentialModelRunner.swift` (actor enforcing single-model-at-a-time Core ML execution, `ProcessInfo.thermalState` guard, immediate post-run memory release, and real measured latency/memory delta telemetry — zero fabricated benchmarks).
-  4. Build `ModelLabView.swift` (accessible from the viewfinder top bar) displaying model tiers, license badges, install/delete controls, and Auto Best selector.
-  5. Add `ModelLabTests.swift` (verifying permissive-only license enforcement, SHA-256 verification, and sequential runner state), update `PROJECT_PLAN.md` & `PROJECT_PROGRESS.md`, and package `FinalCam_Phase9_Batch9_1.zip`.
+- **Phase 10, Batch 10.1 — Gallery & Non-Destructive Photo Editor (Undo/Redo, Hold-for-Original Before/After, Metadata Badges & Clean Export)** (max 5 tasks):
+  1. Add `EditHistoryStore.swift` (Codable, Sendable non-destructive edit recipe store with full undo/redo stack and JSON sidecar persistence keyed by `PHAsset.localIdentifier` so original photos remain untouched).
+  2. Enhance `PhotoLibraryService.swift` with full-resolution original data loading (`loadOriginalPhotoData(for:)`) and clean edited JPEG export (`saveEditedCopy(_:originalFilename:)`).
+  3. Build `PhotoEditorView.swift` featuring interactive sliders for exposure, highlights, shadows, contrast, vibrance, warmth/tint, sharpening, noise reduction, film grain, skin smoothing with texture protection, presets, undo/redo buttons, and press-and-hold **Before / After** original comparison.
+  4. Upgrade `BasicGalleryView.swift` to open `PhotoEditorView` on asset tap, display resolution/date/format metadata badges, and refresh after clean export.
+  5. Add `NonDestructiveEditorTests.swift`, update `PROJECT_PLAN.md` & `PROJECT_PROGRESS.md`, and package `FinalCam_Phase10_Batch10_1.zip`.

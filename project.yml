@@ -15,8 +15,8 @@ settings:
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.6.0"
+    CURRENT_PROJECT_VERSION: "6"
 
 targets:
   SharedCore:
@@ -56,6 +56,19 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         DEFINES_MODULE: YES
 
+  ModelLab:
+    type: framework
+    platform: iOS
+    sources:
+      - path: Sources/ModelLab
+    dependencies:
+      - target: SharedCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mindgrind.freshcam.modellab
+        INFOPLIST_GENERATE_YES: true
+        DEFINES_MODULE: true
+
   FinalCam:
     type: application
     platform: iOS
@@ -84,6 +97,7 @@ targets:
       - target: SharedCore
       - target: CameraEngine
       - target: ImageProcessing
+      - target: ModelLab
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mindgrind.freshcam
@@ -114,6 +128,7 @@ schemes:
         SharedCore: all
         CameraEngine: all
         ImageProcessing: all
+        ModelLab: all
         FinalCam: all
         FinalCamTests: [test]
     test:

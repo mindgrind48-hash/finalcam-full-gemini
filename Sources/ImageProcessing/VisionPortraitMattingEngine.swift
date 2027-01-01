@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreVideo
 @preconcurrency import CoreImage
 @preconcurrency import CoreImage.CIFilterBuiltins
 import Foundation

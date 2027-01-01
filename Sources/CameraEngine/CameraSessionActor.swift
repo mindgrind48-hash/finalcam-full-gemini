@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import CoreGraphics
 import CoreMedia
 import Foundation
 import SharedCore
@@ -611,7 +612,7 @@ public actor CameraSessionActor {
             settings.flashMode = .off
         }
 
-        settings.photoQualityPrioritization = .balanced
+        settings.photoQualityPrioritization = (effectiveFormat == .bayerRAW) ? .speed : .balanced
         let uniqueID = settings.uniqueID
 
         return try await withCheckedThrowingContinuation { continuation in
@@ -822,7 +823,12 @@ public actor CameraSessionActor {
         }
 
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        var needsCommit = true
+        defer {
+            if needsCommit {
+                session.commitConfiguration()
+            }
+        }
 
         if captureMode == .photo {
             session.sessionPreset = .photo
@@ -917,6 +923,9 @@ public actor CameraSessionActor {
         currentPosition = position
         rotationCoordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
         isConfigured = true
+
+        session.commitConfiguration()
+        needsCommit = false
 
         if captureMode == .video {
             try? applyActiveVideoFormat()

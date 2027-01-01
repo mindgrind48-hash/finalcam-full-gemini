@@ -86,8 +86,8 @@
 - **Batch 8.2:** Optional AI depth & hair-matting integration (via Model Lab), hair-edge protection, physically inspired disc/hexagonal bokeh with specular highlight preservation, and simulated aperture slider (explicitly labeled as simulated depth-of-field).
 - **Acceptance Criteria:** Clean hair separation without haloing, realistic depth falloff, and honest UI labeling.
 
-### Phase 9 — Model Lab
-- **Batch 9.1:** Model registry & manifest (Apple Native, Apple Vision fallback, Optional AI models, Auto Best selector), license viewer, and SHA-256 verified resumable downloader with install/update/delete.
+### Phase 9 — Model Lab [COMPLETED — Batch 9.1]
+- **Batch 9.1 [COMPLETED]:** Fixed 5 bugs from line-by-line audit (ImageIO/CoreVideo/CoreGraphics explicit imports, `CIImageRepresentationOption(rawValue:)`, Bayer RAW `.speed` prioritization guard, video `commitConfiguration()` ordering); added `ModelLab` framework (`ModelManifest`, `ModelLicenseGuard`, `ModelDownloadManager` with `CryptoKit.SHA256`, `SequentialModelRunner` with real telemetry), `ModelLabView`, and `ModelLabTests`.
 - **Batch 9.2:** Sequential Core ML inference runner (strict tensor shape/stride verification, immediate memory unload after run), side-by-side comparison on the exact same original photo, and live telemetry logger (actual ms latency, peak MB delta, thermal state).
 - **Acceptance Criteria:** Initial IPA stays lean; models download/verify/delete cleanly; zero fabricated benchmark numbers; sequential loading verified.
 
