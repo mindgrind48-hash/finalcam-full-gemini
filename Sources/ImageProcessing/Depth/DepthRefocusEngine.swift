@@ -14,6 +14,8 @@ public struct DepthRefocusEditParameters: Sendable, Equatable, Codable, Hashable
     public var sampledFocusDepth: Float?
     /// Depth transition band around the focus plane where pixels stay sharp.
     public var focusTransitionWidth: Float
+    /// Selected optical PSF bokeh profile (defaults to `.planar` for backwards compatibility).
+    public var bokehProfile: OpticalBokehProfile
 
     public init(
         isEnabled: Bool = false,
@@ -21,7 +23,8 @@ public struct DepthRefocusEditParameters: Sendable, Equatable, Codable, Hashable
         focusPointY: Double = 0.5,
         simulatedApertureFStop: Double = 2.8,
         sampledFocusDepth: Float? = nil,
-        focusTransitionWidth: Float = 0.15
+        focusTransitionWidth: Float = 0.15,
+        bokehProfile: OpticalBokehProfile = .planar
     ) {
         self.isEnabled = isEnabled
         self.focusPointX = min(max(focusPointX.isFinite ? focusPointX : 0.5, 0.0), 1.0)
@@ -29,6 +32,37 @@ public struct DepthRefocusEditParameters: Sendable, Equatable, Codable, Hashable
         self.simulatedApertureFStop = min(max(simulatedApertureFStop.isFinite ? simulatedApertureFStop : 2.8, 1.4), 16.0)
         self.sampledFocusDepth = sampledFocusDepth
         self.focusTransitionWidth = max(0.02, focusTransitionWidth.isFinite ? focusTransitionWidth : 0.15)
+        self.bokehProfile = bokehProfile
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled
+        case focusPointX
+        case focusPointY
+        case simulatedApertureFStop
+        case sampledFocusDepth
+        case focusTransitionWidth
+        case bokehProfile
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        let focusPointX = try container.decode(Double.self, forKey: .focusPointX)
+        let focusPointY = try container.decode(Double.self, forKey: .focusPointY)
+        let simulatedApertureFStop = try container.decode(Double.self, forKey: .simulatedApertureFStop)
+        let sampledFocusDepth = try container.decodeIfPresent(Float.self, forKey: .sampledFocusDepth)
+        let focusTransitionWidth = try container.decodeIfPresent(Float.self, forKey: .focusTransitionWidth) ?? 0.15
+        let bokehProfile = try container.decodeIfPresent(OpticalBokehProfile.self, forKey: .bokehProfile) ?? .planar
+        self.init(
+            isEnabled: isEnabled,
+            focusPointX: focusPointX,
+            focusPointY: focusPointY,
+            simulatedApertureFStop: simulatedApertureFStop,
+            sampledFocusDepth: sampledFocusDepth,
+            focusTransitionWidth: focusTransitionWidth,
+            bokehProfile: bokehProfile
+        )
     }
 }
 
@@ -118,12 +152,13 @@ public struct DepthRefocusEngine: Sendable {
         return .computed(focusDepth: focusDepth, cocMap: coc, width: width, height: height)
     }
 
-    /// Updates a non-destructive `ImageEditRecipe` with a new tap-to-refocus point and simulated f-stop.
+    /// Updates a non-destructive `ImageEditRecipe` with a new tap-to-refocus point, simulated f-stop, and optical bokeh profile.
     public func applyTapToRefocus(
         to recipe: ImageEditRecipe,
         normalizedX: Double,
         normalizedY: Double,
         simulatedApertureFStop: Double,
+        bokehProfile: OpticalBokehProfile = .planar,
         refinedDepth: [Float]?,
         width: Int,
         height: Int
@@ -137,7 +172,8 @@ public struct DepthRefocusEngine: Sendable {
             focusPointX: normalizedX,
             focusPointY: normalizedY,
             simulatedApertureFStop: simulatedApertureFStop,
-            sampledFocusDepth: sampled
+            sampledFocusDepth: sampled,
+            bokehProfile: bokehProfile
         )
         return updated
     }

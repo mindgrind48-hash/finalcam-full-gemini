@@ -18,6 +18,7 @@ public enum MetalKernelName: String, CaseIterable, Sendable {
     case lanczos2Resample = "finalcam_lanczos2_resample"
     case richardsonLucyStep = "finalcam_richardson_lucy_step"
     case jointBilateralDepth = "finalcam_joint_bilateral_depth"
+    case opticalBokehConvolve = "finalcam_optical_bokeh_convolve"
 }
 
 /// Manages Metal shader library loading, runtime source compilation, and compute pipeline caching.

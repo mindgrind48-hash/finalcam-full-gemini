@@ -117,7 +117,7 @@ All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model
 - **Phase 11 — Hardware Depth & Optical Bokeh**
   - **Batch 11.1 (Native Depth Capture) [COMPLETED — Build 18, awaiting CI]:** `DepthCaptureCapabilities.swift`, `DepthCaptureExtractor.swift`, `DepthSidecarStore.swift`, `NativeDepthCaptureTests.swift`.
   - **Batch 11.2 (Depth Processing) [COMPLETED — Build 19, awaiting CI]:** `DepthRefinementKernels.metal`, `JointBilateralDepthRefiner.swift`, `DepthRefocusEngine.swift`, updated `MetalShaderRegistry.swift` & `ImageEditRecipe.swift`, `DepthProcessingTests.swift`.
-  - **Batch 11.3 [PENDING]:** Eight Optical Bokeh Profiles (physically configurable PSF kernels).
+  - **Batch 11.3 (Eight Optical Bokeh Profiles) [COMPLETED — Build 20, awaiting CI]:** `OpticalBokehProfile.swift`, `OpticalBokehKernels.metal`, `OpticalBokehEngine.swift`, `BokehProfileSelectorView.swift`, updated `MetalShaderRegistry.swift` & `DepthRefocusEngine.swift`, `OpticalBokehTests.swift`.
 - **Phase 12 — Professional Skin Smoothing [PENDING]**
 - **Phase 13 — On-Demand AI Model Downloads & Core ML [PENDING]**
 - **Phase 14 — Clean-Room iOS 27 Styles 3 Upgrade [PENDING]**

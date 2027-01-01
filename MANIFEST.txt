@@ -24,6 +24,7 @@ Sources/FinalCam/App/FinalCamApp.swift
 Sources/FinalCam/Camera/CameraPreviewView.swift
 Sources/FinalCam/Camera/CameraViewModel.swift
 Sources/FinalCam/Gallery/BasicGalleryView.swift
+Sources/FinalCam/Gallery/BokehProfileSelectorView.swift
 Sources/FinalCam/Gallery/PhotoEditorView.swift
 Sources/FinalCam/Gallery/PhotoLibraryService.swift
 Sources/FinalCam/Permissions/PermissionGateView.swift
@@ -36,6 +37,8 @@ Sources/ImageProcessing/CoreImagePipelineEngine.swift
 Sources/ImageProcessing/Depth/DepthRefocusEngine.swift
 Sources/ImageProcessing/Depth/DepthSidecarStore.swift
 Sources/ImageProcessing/Depth/JointBilateralDepthRefiner.swift
+Sources/ImageProcessing/Depth/OpticalBokehEngine.swift
+Sources/ImageProcessing/Depth/OpticalBokehProfile.swift
 Sources/ImageProcessing/EditHistoryStore.swift
 Sources/ImageProcessing/ExposureFusionEngine.swift
 Sources/ImageProcessing/HDR/AISceneRouter.swift
@@ -57,6 +60,7 @@ Sources/ImageProcessing/Metal/Shaders/Demosaic.metal
 Sources/ImageProcessing/Metal/Shaders/DepthRefinementKernels.metal
 Sources/ImageProcessing/Metal/Shaders/FoundationKernels.metal
 Sources/ImageProcessing/Metal/Shaders/MFSRKernels.metal
+Sources/ImageProcessing/Metal/Shaders/OpticalBokehKernels.metal
 Sources/ImageProcessing/Metal/Shaders/ToneMappingKernels.metal
 Sources/ImageProcessing/MultiFrameAlignmentEngine.swift
 Sources/ImageProcessing/PortraitBokehRenderer.swift
@@ -96,6 +100,7 @@ Tests/FinalCamTests/MetalFoundationTests.swift
 Tests/FinalCamTests/ModelLabTests.swift
 Tests/FinalCamTests/NativeDepthCaptureTests.swift
 Tests/FinalCamTests/NonDestructiveEditorTests.swift
+Tests/FinalCamTests/OpticalBokehTests.swift
 Tests/FinalCamTests/PermissionManagerTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift
