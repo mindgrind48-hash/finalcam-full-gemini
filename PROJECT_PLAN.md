@@ -129,4 +129,5 @@ All existing Phases 1–9 camera, format, Core Image, HDR/Night, Portrait, Model
   - **Batch 14.1 (Clean-Room 3-Axis Photographic Style Engine, Metal Kernel & 2D Control Pad) [COMPLETED — Build 27, awaiting CI]:** `PhotographicStyleModels.swift`, `PhotographicStyleKernels.metal`, `PhotographicStyleEngine.swift`, `PhotographicStylePadView.swift`, updated `MetalShaderRegistry.swift` & `ImageEditRecipe.swift`, `PhotographicStyleTests.swift`.
 - **Phase 15 — Pro Viewfinder & Hardware Camera Controls [COMPLETED]**
   - **Batch 15.1 (Live Histogram, Focus Peaking, Horizon Level & Pro Thermal/Queue Guard) [COMPLETED — Build 28, awaiting CI]:** `ViewfinderTelemetryAnalyzer.swift`, `HorizonLevelState.swift`, `ProCaptureGuardController.swift`, `ProViewfinderHUDView.swift`, `ProViewfinderTests.swift`.
-- **Phase 16 — Advanced Editor, Settings & Diagnostics [PENDING]**
+- **Phase 16 — Advanced Editor, Settings & Diagnostics [COMPLETED]**
+  - **Batch 16.1 (Unified Advanced Editor, Persistent Settings & Live Diagnostics) [COMPLETED — Build 29, awaiting CI]:** `AppSettingsStore.swift`, `RuntimeDiagnosticsSnapshot.swift`, `AdvancedEditorPanelView.swift`, `SettingsAndDiagnosticsView.swift`, `SettingsAndDiagnosticsTests.swift`.

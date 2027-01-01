@@ -1,5 +1,5 @@
-FinalCam Release 1.0.0 (Build 28) - File Manifest
-Total tracked files: 144
+FinalCam Release 1.0.0 (Build 29 - All 16 Phases Complete) - File Manifest
+Total tracked files: 149
 
 .github/workflows/ios-ci.yml
 .gitignore
@@ -27,6 +27,7 @@ Sources/CameraEngine/ZoomController.swift
 Sources/FinalCam/App/FinalCamApp.swift
 Sources/FinalCam/Camera/CameraPreviewView.swift
 Sources/FinalCam/Camera/CameraViewModel.swift
+Sources/FinalCam/Gallery/AdvancedEditorPanelView.swift
 Sources/FinalCam/Gallery/BasicGalleryView.swift
 Sources/FinalCam/Gallery/BokehProfileSelectorView.swift
 Sources/FinalCam/Gallery/PhotoEditorView.swift
@@ -40,6 +41,7 @@ Sources/FinalCam/Views/ModelLabView.swift
 Sources/FinalCam/Views/ModelLabViewModel.swift
 Sources/FinalCam/Views/ProViewfinderHUDView.swift
 Sources/FinalCam/Views/RootShellView.swift
+Sources/FinalCam/Views/SettingsAndDiagnosticsView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
 Sources/ImageProcessing/Depth/DepthRefocusEngine.swift
@@ -102,7 +104,9 @@ Sources/ModelLab/ModelStorageInventory.swift
 Sources/ModelLab/OnDemandModelDownloader.swift
 Sources/ModelLab/SequentialModelRunner.swift
 Sources/SharedCore/AppLogger.swift
+Sources/SharedCore/AppSettingsStore.swift
 Sources/SharedCore/CameraError.swift
+Sources/SharedCore/RuntimeDiagnosticsSnapshot.swift
 Sources/SharedCore/ThermalPolicy.swift
 THIRD_PARTY_NOTICES.md
 Tests/FinalCamTests/AdvancedHDRTests.swift
@@ -133,6 +137,7 @@ Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PhotographicStyleTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift
 Tests/FinalCamTests/ProViewfinderTests.swift
+Tests/FinalCamTests/SettingsAndDiagnosticsTests.swift
 Tests/FinalCamTests/SharedCoreTests.swift
 Tests/FinalCamTests/SkinGuidedFilterTests.swift
 Tests/FinalCamTests/SkinIntegrationRegressionTests.swift

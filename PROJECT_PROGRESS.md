@@ -1,7 +1,7 @@
 # FinalCam — Project Progress
 
 **Last Updated:** 2027-01-02  
-**Release Version:** `1.0.0` (Build `28`)  
+**Release Version:** `1.0.0` (Build `29`)  
 **Active Repository:** `https://github.com/mindgrind48-hash/finalcam-full-gemini`  
 **Bundle Identifier:** `com.mindgrind.freshcam`  
 **CI Runner & Toolchain:** `ubuntu-24.04-arm` + `owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0` (`Xcode 27.3`, `iPhoneOS27.3.sdk`, `xcode-27.3-metal.tar.zst`) + `XcodeGen 2.48.0`
@@ -61,6 +61,16 @@
 
 ---
 
+- **Master Roadmap Phase 16 — Advanced Editor, Settings & Diagnostics (COMPLETED — ALL 16 PHASES COMPLETE):**
+  - **Batch 16.1 (Unified Advanced Editor, Persistent Settings & Live Diagnostics — Build `29`, COMPLETED):**
+    1. **Persistent User Settings Store (`Sources/SharedCore/AppSettingsStore.swift`):** Added versioned `FinalCamSettings` with strict bounds clamping and atomic JSON `AppSettingsStore` actor with corrupt-file recovery.
+    2. **Live Hardware & Memory Diagnostics (`Sources/SharedCore/RuntimeDiagnosticsSnapshot.swift`):** Added honest OS-reported telemetry snapshot (`ProcessInfo`, `Bundle`, `os_proc_available_memory()`) with plain-text report formatter.
+    3. **Unified Advanced Editor Panel (`Sources/FinalCam/Gallery/AdvancedEditorPanelView.swift`):** Combined Photographic Style (Phase 14), Three-Band Skin Smoothing (Phase 12), and Optical Bokeh Profiles (Phase 11) onto a single non-destructive `ImageEditRecipe` binding.
+    4. **Settings & Diagnostics Sheet (`Sources/FinalCam/Views/SettingsAndDiagnosticsView.swift`):** Added SwiftUI preferences, Model Lab storage quota control, thermal-safety toggle, and live hardware/memory diagnostics readout.
+    5. **Unit Tests (`Tests/FinalCamTests/SettingsAndDiagnosticsTests.swift`):** Verified settings persistence, clamping, reset, corrupt-JSON recovery, and live diagnostics capture.
+
+---
+
 ## Current Build & Test Status
 
 - **CI Run #14 (Xcode 27.3, Release iOS App):** **PASSED (`** BUILD SUCCEEDED **`)** for all 5 production targets.
@@ -77,4 +87,4 @@
 
 ## Known Errors / Blockers
 
-- Awaiting GitHub Actions CI run confirmation on `main` for Build `28`.
+- Awaiting GitHub Actions CI run confirmation on `main` for Build `29` (all 16 Master Roadmap phases complete).
