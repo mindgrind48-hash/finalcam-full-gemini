@@ -3,6 +3,7 @@ import UIKit
 
 /// Permission onboarding and Settings fallback screen displayed until Camera access is granted.
 public struct PermissionGateView: View {
+    @Environment(\.openURL) private var openURL
     @Bindable var permissions: PermissionManager
 
     public init(permissions: PermissionManager) {
@@ -115,6 +116,6 @@ public struct PermissionGateView: View {
 
     private func openAppSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
+        openURL(url)
     }
 }

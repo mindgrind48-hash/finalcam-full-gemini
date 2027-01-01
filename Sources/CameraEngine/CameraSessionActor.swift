@@ -183,15 +183,19 @@ public actor CameraSessionActor {
             throw CameraError.captureFailed(reason: "No active video recording to stop.")
         }
 
+        let startDate = recordingStartDate ?? Date()
+        defer {
+            activeVideoDelegate = nil
+            recordingStartDate = nil
+            isRecordingVideo = false
+        }
+
         if movieFileOutput.isRecording {
             movieFileOutput.stopRecording()
         }
 
         let fileURL = try await delegate.waitForCompletion()
-        let elapsed = Date().timeIntervalSince(recordingStartDate ?? Date())
-        activeVideoDelegate = nil
-        recordingStartDate = nil
-        isRecordingVideo = false
+        let elapsed = Date().timeIntervalSince(startDate)
 
         let caps = capabilities?.video ?? VideoCapabilities()
         return RecordedVideoPayload(
@@ -911,8 +915,8 @@ public actor CameraSessionActor {
             let targetZoom = min(max(CGFloat(truncating: wideFactor), device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
             do {
                 try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
                 device.videoZoomFactor = targetZoom
-                device.unlockForConfiguration()
             } catch {
                 AppLogger.camera.warning("Unable to initialize 1x default zoom: \(error.localizedDescription, privacy: .public)")
             }

@@ -414,7 +414,8 @@ public struct RootShellView: View {
 
     private var quickOptionsToolbar: some View {
         let formatCaps = cameraViewModel.photoFormatCapabilities
-        return HStack(spacing: 6) {
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
             // Photo output format selector (HEIF / JPEG / RAW / ProRAW)
             Button {
                 Task { await cameraViewModel.cyclePhotoFormat() }
@@ -521,6 +522,7 @@ public struct RootShellView: View {
                 .background(.black.opacity(0.5), in: Capsule())
             }
             .accessibilityLabel("Grid \(cameraViewModel.gridMode.displayLabel)")
+            }
         }
     }
 
@@ -631,6 +633,9 @@ public struct RootShellView: View {
 
     private var exposureAndWhiteBalanceDrawer: some View {
         let exp = cameraViewModel.exposureCapabilities
+        let lowEV = Double(Swift.min(exp.minEV, exp.maxEV))
+        let highEV = Swift.max(lowEV + 0.1, Double(Swift.max(exp.minEV, exp.maxEV)))
+        let canAdjustEV = exp.maxEV > exp.minEV
         return VStack(spacing: 10) {
             HStack(spacing: 8) {
                 Text(cameraViewModel.formattedEV)
@@ -645,9 +650,10 @@ public struct RootShellView: View {
                             Task { await cameraViewModel.setExposureBias(Float(newEV)) }
                         }
                     ),
-                    in: Double(min(exp.minEV, exp.maxEV))...Double(max(exp.minEV, exp.maxEV))
+                    in: lowEV...highEV
                 )
                 .tint(.yellow)
+                .disabled(!canAdjustEV)
 
                 Button("AE") {
                     Task { await cameraViewModel.resetAutoExposure() }
@@ -815,7 +821,8 @@ public struct RootShellView: View {
     @ViewBuilder
     private var zoomPresetBar: some View {
         if let caps = cameraViewModel.capabilities {
-            HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
                 ForEach(caps.zoomPresets) { preset in
                     let isSelected = abs(caps.currentDeviceZoomFactor - preset.deviceZoomFactor) < 0.15
                     Button {
@@ -888,10 +895,13 @@ public struct RootShellView: View {
                         .background(.black.opacity(0.45), in: Circle())
                 }
                 .accessibilityLabel("Toggle Portrait Simulated Aperture Controls")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .fixedSize(horizontal: false, vertical: true)
             .background(.black.opacity(0.35), in: Capsule())
+            .padding(.horizontal, 16)
             .padding(.bottom, 12)
         }
     }

@@ -24,6 +24,8 @@
   1. **Final Line-by-Line Audit Fixes (4 files):**
      - Replaced deprecated `onLongPressGesture(minimumDuration:maximumDistance:pressing:perform:)` with iOS 18+ `onLongPressGesture(minimumDuration:maximumDistance:perform:onPressingChanged:)` in `Sources/FinalCam/Gallery/PhotoEditorView.swift`.
      - Added direct `import CoreGraphics` to `Sources/FinalCam/Views/RootShellView.swift`, `Sources/FinalCam/Views/ViewfinderOverlays.swift`, and `Sources/FinalCam/Camera/CameraPreviewView.swift` so 100% of all 56 Swift files satisfy `-explicit-module-build` with zero implicit CG imports.
+     - Hardened `CameraSessionActor.stopVideoRecording()` and default zoom lock with `defer` cleanup, and replaced `UIApplication.shared.open(url)` in `PermissionGateView.swift` with SwiftUI `@Environment(\.openURL)`.
+     - Guarded `RootShellView` EV `Slider` against zero-width `minEV == maxEV` ranges and wrapped `quickOptionsToolbar` and `zoomPresetBar` in horizontal `ScrollView` containers to prevent overflow on narrow screens.
   2. Updated `THIRD_PARTY_NOTICES.md` and `docs/TESTING_PLAN.md` to reflect the verified v1.0.0 architecture, 16 unit-test suites, and `ubuntu-24.04-arm` + `Xcode 27.3` CI toolchain.
   3. Bumped `project.yml` to `MARKETING_VERSION: "1.0.0"` and `CURRENT_PROJECT_VERSION: "10"`.
   4. Updated `PROJECT_PLAN.md` and `PROJECT_PROGRESS.md` with final release status.
