@@ -1241,7 +1241,7 @@ public final class CameraViewModel {
                     showBanner("Flash disabled during \(bracketPlan.mode.displayLabel) multi-frame capture.")
                 }
                 let expBefore = exposureCapabilities
-                let wasManualExposure = (expBefore.exposureMode == .lockedManual)
+                let wasManualExposure = (expBefore.exposureMode == .customManual)
                 let previousEV = expBefore.currentEV
                 var burstPayloads: [CapturedPhotoPayload] = []
                 burstPayloads.reserveCapacity(bracketPlan.frameCount)

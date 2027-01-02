@@ -1007,7 +1007,7 @@ public actor CameraSessionActor {
             AVVideoCodecKey: (effectiveFormat == .heif ? AVVideoCodecType.hevc : AVVideoCodecType.jpeg)
         ]
 
-        let wasManualExposure = (currentExposureMode == .lockedManual)
+        let wasManualExposure = (currentExposureMode == .customManual)
         let savedManualISO = device.iso
         let savedManualDuration = device.exposureDuration
         let minDurSec = max(1e-5, device.activeFormat.minExposureDuration.seconds)
@@ -1071,7 +1071,7 @@ public actor CameraSessionActor {
                 try device.lockForConfiguration()
                 defer { device.unlockForConfiguration() }
                 device.setExposureModeCustom(duration: savedManualDuration, iso: clampedISO, completionHandler: nil)
-                currentExposureMode = .lockedManual
+                currentExposureMode = .customManual
             } catch {
                 AppLogger.camera.warning("Failed to restore manual exposure after bracket: \(error.localizedDescription, privacy: .public)")
             }
