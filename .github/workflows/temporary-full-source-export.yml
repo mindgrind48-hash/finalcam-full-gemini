@@ -1,4 +1,4 @@
-name: FinalCam Temporary Full Source Export
+name: FinalCam Build 35 Full Source TXT Export
 
 on:
   push:
@@ -9,62 +9,151 @@ permissions:
   contents: read
 
 jobs:
-  export-full-source:
+  export-source:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout exact Phase 12.3 Build 24 commit
+      - name: Checkout exact successful Build 35 commit
         uses: actions/checkout@v4
         with:
-          ref: d2c3180a072b9452adcadd656a310abdc76d2d25
-          fetch-depth: 0
+          ref: 86f1e7327fdb543bc8013be10ad63f1240528c6e
+          fetch-depth: 1
 
-      - name: Create complete ZIP and one-file TXT exports
+      - name: Export complete app source into numbered TXT parts
         shell: bash
         run: |
           set -euo pipefail
-          COMMIT="d2c3180a072b9452adcadd656a310abdc76d2d25"
-          mkdir -p dist /tmp/finalcam-source
-          git archive --format=zip --output="dist/FinalCam_FullApp_Phase12.3_Build24.zip" "$COMMIT"
-          git archive --format=tar "$COMMIT" | tar -xf - -C /tmp/finalcam-source
+          mkdir -p dist/source-export
           python3 - <<'PY'
           from pathlib import Path
-          import base64
+          import hashlib
+          import subprocess
 
-          root = Path("/tmp/finalcam-source")
-          out = Path("dist/FinalCam_FullApp_Phase12.3_Build24.txt")
-          files = sorted(p for p in root.rglob("*") if p.is_file())
-          with out.open("w", encoding="utf-8", newline="\n") as stream:
-              stream.write("FINALCAM — COMPLETE REPOSITORY SOURCE EXPORT\n")
-              stream.write("Phase: 12.3 | Build: 24\n")
-              stream.write("Repository: mindgrind48-hash/finalcam-full-gemini\n")
-              stream.write("Commit: d2c3180a072b9452adcadd656a310abdc76d2d25\n")
-              stream.write(f"Files included: {len(files)}\n")
-              stream.write("This is the complete tracked repository snapshot at the commit above.\n")
-              stream.write("Each file is included in full below, with its exact repository-relative path.\n")
-              stream.write("=" * 100 + "\n")
-              for path in files:
-                  rel = path.relative_to(root).as_posix()
-                  data = path.read_bytes()
-                  stream.write(f"\n\n{'=' * 30} BEGIN FILE: {rel} {'=' * 30}\n")
-                  try:
-                      content = data.decode("utf-8")
-                      if "\x00" in content:
-                          raise UnicodeDecodeError("utf-8", data, 0, 1, "NUL byte in file")
-                      stream.write(content)
-                      if not content.endswith("\n"):
-                          stream.write("\n")
-                  except UnicodeDecodeError:
-                      stream.write("[BINARY FILE — exact bytes are preserved in the ZIP archive]\n")
-                      stream.write(base64.b64encode(data).decode("ascii") + "\n")
-                  stream.write(f"{'=' * 30} END FILE: {rel} {'=' * 30}\n")
-          print(f"Exported {len(files)} files")
-          print(f"TXT size: {out.stat().st_size} bytes")
+          ROOT = Path.cwd()
+          OUT = ROOT / "dist" / "source-export"
+          TARGET_BYTES = 350_000
+          COMMIT = "86f1e7327fdb543bc8013be10ad63f1240528c6e"
+          REPO = "mindgrind48-hash/finalcam-full-gemini"
+
+          paths = subprocess.check_output(
+              ["git", "ls-files", "-z"], cwd=ROOT
+          ).decode("utf-8").split("\0")
+          paths = sorted(p for p in paths if p)
+          # These are old user-uploaded snapshots/logs, not files used by Build 35.
+          excluded = [p for p in paths if p.startswith("user_uploaded_files/")]
+          included = [p for p in paths if not p.startswith("user_uploaded_files/")]
+
+          blocks = []
+          manifest_entries = []
+          for rel in included:
+              path = ROOT / rel
+              data = path.read_bytes()
+              digest = hashlib.sha256(data).hexdigest()
+              manifest_entries.append((rel, len(data), digest))
+              header = (
+                  "\n" + "=" * 92 + "\n"
+                  + f"BEGIN FILE: {rel}\n"
+                  + f"SIZE_BYTES: {len(data)}\n"
+                  + f"SHA256: {digest}\n"
+                  + "=" * 92 + "\n"
+              )
+              try:
+                  body = data.decode("utf-8")
+                  if "\x00" in body:
+                      raise UnicodeDecodeError("utf-8", data, 0, 1, "NUL byte")
+                  encoding_note = ""
+              except UnicodeDecodeError:
+                  import base64
+                  body = (
+                      "[BINARY CONTENT — exact original bytes follow as base64]\n"
+                      + base64.b64encode(data).decode("ascii")
+                  )
+                  encoding_note = " (base64 encoded)"
+              footer = (
+                  "\n" + "=" * 92 + "\n"
+                  + f"END FILE: {rel}{encoding_note}\n"
+                  + "=" * 92 + "\n"
+              )
+              block = header + body + footer
+              blocks.append(block)
+
+          chunks = []
+          current = []
+          current_size = 0
+          for block in blocks:
+              size = len(block.encode("utf-8"))
+              if current and current_size + size > TARGET_BYTES:
+                  chunks.append(current)
+                  current, current_size = [], 0
+              current.append(block)
+              current_size += size
+          if current:
+              chunks.append(current)
+
+          part_names = []
+          total_parts = len(chunks)
+          for index, chunk in enumerate(chunks, 1):
+              name = f"FinalCam_Build35_Complete_Source_Part{index}_of{total_parts}.txt"
+              output = OUT / name
+              with output.open("w", encoding="utf-8", newline="") as stream:
+                  stream.write(
+                      "FINALCAM — COMPLETE SOURCE EXPORT — BUILD 35\n"
+                      f"Repository: {REPO}\nCommit: {COMMIT}\n"
+                      f"Part: {index} of {total_parts}\n"
+                      "Files are separated by BEGIN FILE / END FILE markers.\n"
+                      "Use all parts in ascending order. Do not omit any file.\n"
+                  )
+                  for block in chunk:
+                      stream.write(block)
+              part_names.append((name, output.stat().st_size))
+
+          manifest = OUT / "MANIFEST.txt"
+          with manifest.open("w", encoding="utf-8", newline="") as stream:
+              stream.write("FINALCAM BUILD 35 — SOURCE EXPORT MANIFEST\n")
+              stream.write(f"Repository: {REPO}\nCommit: {COMMIT}\n")
+              stream.write(f"Included tracked files: {len(included)}\n")
+              stream.write(f"Excluded historical upload files: {len(excluded)}\n")
+              stream.write(f"TXT parts: {total_parts}\n\n")
+              stream.write("PART FILES\n")
+              for name, size in part_names:
+                  stream.write(f"{name}\t{size} bytes\n")
+              stream.write("\nINCLUDED FILES (path | bytes | SHA-256)\n")
+              for rel, size, digest in manifest_entries:
+                  stream.write(f"{rel}\t{size}\t{digest}\n")
+              stream.write("\nEXCLUDED ARCHIVAL FILES (not Build 35 app source)\n")
+              for rel in excluded:
+                  stream.write(rel + "\n")
+
+          prompt = OUT / "CLAUDE_IMPORT_PROMPT.txt"
+          prompt.write_text(
+              "You are reviewing the complete FinalCam Build 35 source snapshot.\n"
+              f"Repository: {REPO}\nCommit: {COMMIT}\n"
+              f"Source files included: {len(included)}\n\n"
+              "Read every FinalCam_Build35_Complete_Source_Part*_of*.txt in numeric order. "
+              "Use MANIFEST.txt to verify the file inventory and SHA-256 values. "
+              "Each file is delimited by BEGIN FILE and END FILE markers. "
+              "Reconstruct the repository tree mentally or in your workspace using the "
+              "exact paths. Do not treat historical Build 55 uploads as current code; "
+              "they were intentionally excluded because they are archived user uploads.\n\n"
+              "Do not make broad rewrites or remove features. First inspect the requested "
+              "problem, identify the smallest relevant files, explain the root cause, then "
+              "propose minimal complete replacements. Preserve existing architecture, "
+              "Swift 6 concurrency correctness, tests, licensing, and project settings. "
+              "Never claim a build or test passed unless you actually ran it.\n",
+              encoding="utf-8"
+          )
+
+          print(f"Commit: {COMMIT}")
+          print(f"Included tracked files: {len(included)}")
+          print(f"Excluded historical upload files: {len(excluded)}")
+          print(f"Created {total_parts} numbered TXT source parts")
+          for name, size in part_names:
+              print(f"{name}: {size} bytes")
           PY
-          sha256sum dist/FinalCam_FullApp_Phase12.3_Build24.zip dist/FinalCam_FullApp_Phase12.3_Build24.txt | tee dist/SHA256SUMS.txt
 
-      - name: Upload complete source exports
+      - name: Upload complete TXT source package
         uses: actions/upload-artifact@v4
         with:
-          name: FinalCam-FullApp-Phase12.3-Build24
-          path: dist/
+          name: FinalCam-Build35-Complete-Source-TXT
+          path: dist/source-export/
           retention-days: 7
+          if-no-files-found: error
