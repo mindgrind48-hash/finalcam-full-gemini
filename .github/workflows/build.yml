@@ -1,0 +1,95 @@
+name: Build FinalCam IPA
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch and SHA-256 verify Apple Depth Anything V2 Small Core ML model (Apache-2.0)
+        run: |
+          set -euo pipefail
+          DST="Vendor/Models/DepthAnythingV2SmallF16.mlpackage"
+          mkdir -p "$DST/Data/com.apple.CoreML/weights"
+          BASE="https://huggingface.co/apple/coreml-depth-anything-v2-small/resolve/main/DepthAnythingV2SmallF16.mlpackage"
+          curl -fL --retry 3 --retry-delay 2 -o "$DST/Manifest.json" "$BASE/Manifest.json"
+          echo "2883ae290c48fe916dc5ececac03a7d847fa277165a49ef5652fa1d2b9cb55f7  $DST/Manifest.json" | sha256sum -c -
+          curl -fL --retry 3 --retry-delay 2 -o "$DST/Data/com.apple.CoreML/model.mlmodel" "$BASE/Data/com.apple.CoreML/model.mlmodel"
+          echo "44ac97a3efcfd52113183fb2862ff59cd0368e9ec2e30a90a54980dd11407042  $DST/Data/com.apple.CoreML/model.mlmodel" | sha256sum -c -
+          curl -fL --retry 3 --retry-delay 2 -o "$DST/Data/com.apple.CoreML/weights/weight.bin" "$BASE/Data/com.apple.CoreML/weights/weight.bin"
+          echo "fa60d9b6a155734f59029ebb882fd54e549bfaee3539c1a9cbd2cbbab64a0fed  $DST/Data/com.apple.CoreML/weights/weight.bin" | sha256sum -c -
+          test "$(wc -c < "$DST/Manifest.json")" -eq 617
+          test "$(wc -c < "$DST/Data/com.apple.CoreML/model.mlmodel")" -eq 399433
+          test "$(wc -c < "$DST/Data/com.apple.CoreML/weights/weight.bin")" -eq 49419072
+          ls -la "$DST" "$DST/Data/com.apple.CoreML" "$DST/Data/com.apple.CoreML/weights"
+
+      - name: Fetch and verify BiRefNet Lite Core ML matte model
+        run: |
+          set -euo pipefail
+          # BiRefNet Lite 1024 Portrait Matting (MIT, 1024x1024, 95 MB) from getcay/birefnet-lite-coreml
+          DST="Vendor/Models/BiRefNetLite-1024-FP16Compute-FP32IO.mlpackage"
+          mkdir -p "$DST/Data/com.apple.CoreML/weights"
+          BASE="https://huggingface.co/getcay/birefnet-lite-coreml/resolve/main/BiRefNetLite-1024-FP16Compute-FP32IO.mlpackage"
+          curl -fL --retry 3 --retry-delay 2 -o "$DST/Manifest.json" "$BASE/Manifest.json"
+          echo "c39212792a938d5cf424d40a3159b9dc18900ba03ae2d44f5f3791c172358c78  $DST/Manifest.json" | sha256sum -c -
+          curl -fL --retry 3 --retry-delay 2 -o "$DST/Data/com.apple.CoreML/model.mlmodel" "$BASE/Data/com.apple.CoreML/model.mlmodel"
+          echo "7652ec19a5eb62217a2428be416c2bce5103a249afd203d397638e03f1b8a58c  $DST/Data/com.apple.CoreML/model.mlmodel" | sha256sum -c -
+          curl -fL --retry 3 --retry-delay 2 -o "$DST/Data/com.apple.CoreML/weights/weight.bin" "$BASE/Data/com.apple.CoreML/weights/weight.bin"
+          echo "db2e2a429f5b0f20d2d65f95bfd9517648a977aa73da71e4eaf0a95175312565  $DST/Data/com.apple.CoreML/weights/weight.bin" | sha256sum -c -
+          ls -la "$DST"
+
+      - name: Fetch and verify BiSeNet face parsing model
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 2 -o face.zip \
+            "https://huggingface.co/mlboydaisuke/coreml-zoo/resolve/main/faceparsing/FaceParsing.mlpackage.zip"
+          SHA="$(sha256sum face.zip | awk '{print $1}')"
+          echo "FaceParsing SHA-256: $SHA"
+          case "$SHA" in a6dd498bb4e19df1*) ;; *) echo "Unexpected checksum"; exit 1 ;; esac
+          unzip -qo face.zip -d Vendor/Models
+          test -f Vendor/Models/FaceParsing.mlpackage/Manifest.json
+
+      - name: Download and verify XcodeGen 2.48.0
+        run: |
+          set -euo pipefail
+          mkdir -p .tools
+          curl -fL --retry 3 --retry-delay 2 \
+            -o .tools/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.48.0/xcodegen.zip
+          echo "620c9f0dc10849f94728ab5df52d225ebab8187439dd6fee1925e59e80dff892  .tools/xcodegen.zip" | sha256sum -c -
+          unzip -qo .tools/xcodegen.zip -d .tools
+          find .tools -type f -name xcodegen -exec chmod +x {} \;
+          test -n "$(find .tools -type f -name xcodegen -print -quit)"
+
+      - name: Build unsigned app
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1.3.0
+        with:
+          toolchain-tag: toolchain-xcode-27.3
+          toolchain-asset: xcode-27.3-trimmed.tar.zst
+          toolchain-extras-asset: xcode-27.3-metal.tar.zst
+          xcode-version: Xcode 27.3
+          timeout: "600"
+          command: |
+            set -eo pipefail
+            export USER=root LOGNAME=root HOME=/var/root
+            cd /work/workspace
+            XCG="$(find /work/workspace/.tools -type f -name xcodegen -print -quit)"
+            "$XCG" generate --spec project.yml
+            xcodebuild build -project FinalCam.xcodeproj -scheme FinalCam -configuration Release \
+              -destination "generic/platform=iOS" -derivedDataPath /work/workspace/build/DD \
+              CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -n "error:" build.log | head -100; tail -60 build.log; exit 65; }
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          mkdir Payload
+          cp -R build/DD/Build/Products/Release-iphoneos/FinalCam.app Payload/
+          zip -qry FinalCam.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinalCam-ipa
+          path: FinalCam.ipa
