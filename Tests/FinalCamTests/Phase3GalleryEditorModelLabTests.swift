@@ -87,7 +87,8 @@ final class Phase3GalleryEditorModelLabTests: XCTestCase {
         )
 
         let engine = ImageProcessingActor()
-        let exported = try XCTUnwrap(await engine.renderJPEGData(from: jpeg, recipe: recipe))
+        let renderedData = await engine.renderJPEGData(from: jpeg, recipe: recipe)
+        let exported = try XCTUnwrap(renderedData)
         XCTAssertNotEqual(exported, jpeg, "Saved export must apply skin and depth-refocus settings")
     }
 }

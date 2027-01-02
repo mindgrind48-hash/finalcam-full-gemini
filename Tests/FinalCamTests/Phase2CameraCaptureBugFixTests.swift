@@ -70,7 +70,10 @@ final class Phase2CameraCaptureBugFixTests: XCTestCase {
         let over = makeGrayJPEG(level: 0.85)
 
         let actor = HDRNightFusionActor()
-        let output = try XCTUnwrap(await actor.fuseHDR(framesData: [under, base, over]))
+        let fusionResult = await actor.fuseHDR(
+            framesData: [under, base, over]
+        )
+        let output = try XCTUnwrap(fusionResult)
         let fusedImage = try XCTUnwrap(UIImage(data: output.jpegData)?.cgImage)
         XCTAssertEqual(fusedImage.width, 64)
         XCTAssertEqual(fusedImage.height, 64)

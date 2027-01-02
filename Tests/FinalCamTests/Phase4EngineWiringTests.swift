@@ -24,9 +24,11 @@ final class Phase4EngineWiringTests: XCTestCase {
         let f2 = makeTestJPEG(color: UIColor(white: 0.75, alpha: 1))
 
         let orch = ComputationalCaptureOrchestrator(forceCPUFallback: true)
-        let output = try XCTUnwrap(
-            await orch.fuseHDRWithToneMapAndGainMap(framesData: [f0, f1, f2], evOffsets: [-2.0, 0.0, 1.5])
+        let hdrResult = await orch.fuseHDRWithToneMapAndGainMap(
+            framesData: [f0, f1, f2],
+            evOffsets: [-2.0, 0.0, 1.5]
         )
+        let output = try XCTUnwrap(hdrResult)
         XCTAssertFalse(output.imageData.isEmpty)
         XCTAssertTrue(output.engineSummary.contains("AuraHDR"))
     }
@@ -36,9 +38,11 @@ final class Phase4EngineWiringTests: XCTestCase {
         let f1 = makeTestJPEG(color: UIColor(white: 0.38, alpha: 1))
 
         let orch = ComputationalCaptureOrchestrator(forceCPUFallback: true)
-        let output = try XCTUnwrap(
-            await orch.superResolveNightBurst(framesData: [f0, f1], scaleFactor: 1.0)
+        let mfsrResult = await orch.superResolveNightBurst(
+            framesData: [f0, f1],
+            scaleFactor: 1.0
         )
+        let output = try XCTUnwrap(mfsrResult)
         XCTAssertFalse(output.imageData.isEmpty)
         XCTAssertTrue(output.engineSummary.contains("MFSR"))
     }
@@ -59,15 +63,14 @@ final class Phase4EngineWiringTests: XCTestCase {
             bokehProfile: .planar
         )
         let orch = ComputationalCaptureOrchestrator(forceCPUFallback: true)
-        let output = try XCTUnwrap(
-            await orch.applyDepthOpticalBokeh(
-                jpegData: photo,
-                depthValues: depth,
-                depthWidth: 16,
-                depthHeight: 16,
-                refocus: refocus
-            )
+        let bokehResult = await orch.applyDepthOpticalBokeh(
+            jpegData: photo,
+            depthValues: depth,
+            depthWidth: 16,
+            depthHeight: 16,
+            refocus: refocus
         )
+        let output = try XCTUnwrap(bokehResult)
         XCTAssertFalse(output.imageData.isEmpty)
         XCTAssertTrue(output.engineSummary.contains("Bokeh"))
     }
@@ -76,7 +79,8 @@ final class Phase4EngineWiringTests: XCTestCase {
         let photo = makeTestJPEG(width: 32, height: 32, color: UIColor(red: 0.85, green: 0.68, blue: 0.56, alpha: 1))
         let params = SkinSmoothingEditParameters(isEnabled: true, overallStrength: 0.7, protectFacialFeatures: false)
         let orch = ComputationalCaptureOrchestrator(forceCPUFallback: true)
-        let output = try XCTUnwrap(await orch.applyProSkinProcessing(jpegData: photo, parameters: params))
+        let skinResult = await orch.applyProSkinProcessing(jpegData: photo, parameters: params)
+        let output = try XCTUnwrap(skinResult)
         XCTAssertFalse(output.isEmpty)
     }
 
