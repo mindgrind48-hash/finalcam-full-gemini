@@ -54,7 +54,7 @@ public actor ImageProcessingActor {
             if let out = exposure.outputImage { image = out }
         }
 
-        // 2. Highlights & Shadows recovery
+        // 2. Highlights & Shadows recovery (supports both negative recovery and positive highlight lift)
         if abs(recipe.highlights) >= 0.001 || abs(recipe.shadows) >= 0.001 {
             let hs = CIFilter.highlightShadowAdjust()
             hs.inputImage = image
@@ -63,6 +63,19 @@ public actor ImageProcessingActor {
             hs.highlightAmount = Float(mappedHighlight)
             hs.shadowAmount = Float(recipe.shadows * 0.65)
             if let out = hs.outputImage { image = out }
+
+            // Positive highlights (> 0) gently lift upper tonal curve without clipping midtones.
+            if recipe.highlights > 0.001 {
+                let lift = CGFloat(min(recipe.highlights, 1.0) * 0.14)
+                let curve = CIFilter.toneCurve()
+                curve.inputImage = image
+                curve.point0 = CGPoint(x: 0.0, y: 0.0)
+                curve.point1 = CGPoint(x: 0.25, y: 0.25)
+                curve.point2 = CGPoint(x: 0.50, y: 0.50 + lift * 0.25)
+                curve.point3 = CGPoint(x: 0.75, y: min(0.98, 0.75 + lift))
+                curve.point4 = CGPoint(x: 1.0, y: 1.0)
+                if let out = curve.outputImage { image = out }
+            }
         }
 
         // 3. Natural White Balance (Temperature & Tint)
@@ -133,14 +146,75 @@ public actor ImageProcessingActor {
             }
         }
 
-        // 6b. Photographic Style (Tone & Color Palette Pad)
+        // 6b. Photographic Style (all 9 presets + Tone & Color Palette Pad)
         if let style = recipe.photographicStyle, style.isEffectivelyActive {
+            let intensity = min(max(style.paletteIntensity, 0.0), 1.0)
+            var styled = image
+
+            var contrastDelta = -style.tone * 0.12
+            var satDelta = style.color * 0.25
+            var warmthShift = style.color * 300.0
+            switch style.preset {
+            case .standard:
+                break
+            case .naturalWarm:
+                warmthShift += 450.0
+            case .crispCool:
+                warmthShift -= 450.0
+            case .richContrast:
+                contrastDelta += 0.14
+            case .luminousPortrait:
+                warmthShift += 200.0
+            case .softFilm:
+                contrastDelta -= 0.10
+            case .vibrantEditorial:
+                satDelta += 0.18
+            case .monochromeSilver:
+                break
+            case .monochromeNoir:
+                contrastDelta += 0.24
+            }
+
             let controls = CIFilter.colorControls()
-            controls.inputImage = image
-            controls.brightness = Float(style.tone * 0.08 * style.paletteIntensity)
-            controls.contrast = Float(1.0 - style.tone * 0.12 * style.paletteIntensity)
-            controls.saturation = Float(1.0 + style.color * 0.25 * style.paletteIntensity)
-            if let out = controls.outputImage { image = out }
+            controls.inputImage = styled
+            controls.brightness = Float(style.tone * 0.08)
+            controls.contrast = Float(max(0.5, 1.0 + contrastDelta))
+            if style.preset == .monochromeSilver || style.preset == .monochromeNoir {
+                controls.saturation = 0.0
+            } else {
+                controls.saturation = Float(max(0.0, 1.0 + satDelta))
+            }
+            if let out = controls.outputImage { styled = out }
+
+            if style.preset != .monochromeSilver && style.preset != .monochromeNoir && abs(warmthShift) >= 5.0 {
+                let temp = CIFilter.temperatureAndTint()
+                temp.inputImage = styled
+                temp.neutral = CIVector(x: 6500.0, y: 0.0)
+                temp.targetNeutral = CIVector(x: CGFloat(6500.0 - warmthShift), y: 0.0)
+                if let out = temp.outputImage { styled = out }
+            }
+
+            if style.preset == .softFilm {
+                let lift = CIFilter.colorMatrix()
+                lift.inputImage = styled
+                lift.rVector = CIVector(x: 0.96, y: 0, z: 0, w: 0)
+                lift.gVector = CIVector(x: 0, y: 0.96, z: 0, w: 0)
+                lift.bVector = CIVector(x: 0, y: 0, z: 0.96, w: 0)
+                lift.biasVector = CIVector(x: 0.025, y: 0.025, z: 0.025, w: 0)
+                if let out = lift.outputImage { styled = out }
+            }
+
+            if intensity >= 0.999 {
+                image = styled.cropped(to: extent)
+            } else {
+                let dissolve = CIFilter.dissolveTransition()
+                dissolve.inputImage = image
+                dissolve.targetImage = styled
+                dissolve.time = Float(intensity)
+                if let blended = dissolve.outputImage?.cropped(to: extent) {
+                    image = blended
+                }
+            }
         }
 
         // 6c. Depth Refocus / Simulated Aperture Bokeh (focus-point radial or matte-guided blur)

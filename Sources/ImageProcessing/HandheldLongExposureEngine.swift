@@ -121,13 +121,22 @@ public actor HandheldLongExposureEngine {
         }
 
         let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
-        guard let jpegData = ciContext.jpegRepresentation(
+        guard let rawJPEG = ciContext.jpegRepresentation(
             of: merged.cropped(to: reference.extent),
             colorSpace: colorSpace,
             options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.94]
         ) else {
             throw CameraError.captureFailed(reason: "Failed to encode long-exposure JPEG output.")
         }
+        let jpegData: Data = {
+            if let refData = frameDataList.first {
+                let meta = MetadataPreservationManager.extractMetadata(from: refData)
+                if !meta.isEmpty, let withMeta = MetadataPreservationManager.embedMetadata(into: rawJPEG, sourceMetadata: meta, stripGPS: false) {
+                    return withMeta
+                }
+            }
+            return rawJPEG
+        }()
 
         let elapsedMS = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
         return LongExposureResult(

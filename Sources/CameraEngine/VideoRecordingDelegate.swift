@@ -8,6 +8,7 @@ final class VideoRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelega
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URL, Error>?
     private var result: Result<URL, Error>?
+    private var intentionalStopRequested: Bool = false
     private let onStart: @Sendable () -> Void
     private let onComplete: @Sendable (Result<URL, Error>, Bool) -> Void
 
@@ -17,6 +18,14 @@ final class VideoRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelega
     ) {
         self.onStart = onStart
         self.onComplete = onComplete
+    }
+
+    /// Marks that `stopVideoRecording()` was explicitly invoked before calling `movieFileOutput.stopRecording()`,
+    /// preventing a race where `didFinishRecordingTo` fires before `waitForCompletion()` registers its continuation.
+    func markIntentionalStop() {
+        lock.lock()
+        intentionalStopRequested = true
+        lock.unlock()
     }
 
     func waitForCompletion() async throws -> URL {
@@ -63,9 +72,10 @@ final class VideoRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelega
         result = finalResult
         let waiting = continuation
         continuation = nil
+        let wasIntentional = intentionalStopRequested
         lock.unlock()
 
-        let wasAutonomousStop = (waiting == nil)
+        let wasAutonomousStop = !wasIntentional && (waiting == nil)
         onComplete(finalResult, wasAutonomousStop)
         waiting?.resume(with: finalResult)
     }

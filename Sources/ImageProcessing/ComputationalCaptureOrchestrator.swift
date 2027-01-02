@@ -64,8 +64,9 @@ public actor ComputationalCaptureOrchestrator {
         var refWidth = 0
         var refHeight = 0
 
+        let maxDim = Self.thermalSafeMaxDimension(defaultMax: 4032)
         for (idx, data) in framesData.enumerated() {
-            guard let decoded = Self.decodeRGBA8(from: data, maxDimension: 2048) else { continue }
+            guard let decoded = Self.decodeRGBA8(from: data, maxDimension: maxDim) else { continue }
             if refWidth == 0 {
                 refWidth = decoded.width
                 refHeight = decoded.height
@@ -119,13 +120,18 @@ public actor ComputationalCaptureOrchestrator {
                 )
             }
 
-            guard let jpeg = Self.encodeJPEG(rgbaBytes: toneMapped.rgbaBytes, width: toneMapped.width, height: toneMapped.height) else {
+            guard let jpeg = Self.encodeJPEG(
+                rgbaBytes: toneMapped.rgbaBytes,
+                width: toneMapped.width,
+                height: toneMapped.height,
+                sourceMetadataFrom: framesData.first
+            ) else {
                 return nil
             }
             return OrchestratedCaptureOutput(
                 imageData: jpeg,
                 fileExtension: "jpg",
-                engineSummary: "AuraHDR + AgX Tone Map (\(brackets.count)f)",
+                engineSummary: "AuraHDR + \(curve.rawValue) (\(brackets.count)f)",
                 measuredMilliseconds: Self.msSince(start)
             )
         } catch {
@@ -145,8 +151,9 @@ public actor ComputationalCaptureOrchestrator {
         var refW = 0
         var refH = 0
 
+        let maxDim = Self.thermalSafeMaxDimension(defaultMax: 4032)
         for (idx, data) in framesData.enumerated() {
-            guard let decoded = Self.decodeRGBA8(from: data, maxDimension: 2048) else { continue }
+            guard let decoded = Self.decodeRGBA8(from: data, maxDimension: maxDim) else { continue }
             if refW == 0 {
                 refW = decoded.width
                 refH = decoded.height
@@ -168,7 +175,12 @@ public actor ComputationalCaptureOrchestrator {
         do {
             let config = MFSRConfiguration(scaleFactor: scaleFactor)
             let result = try await mfsrEngine.superResolve(burst: burstFrames, config: config)
-            guard let jpeg = Self.encodeJPEG(rgbaBytes: result.rgbaBytes, width: result.outputWidth, height: result.outputHeight) else {
+            guard let jpeg = Self.encodeJPEG(
+                rgbaBytes: result.rgbaBytes,
+                width: result.outputWidth,
+                height: result.outputHeight,
+                sourceMetadataFrom: framesData.first
+            ) else {
                 return nil
             }
             return OrchestratedCaptureOutput(
@@ -194,8 +206,37 @@ public actor ComputationalCaptureOrchestrator {
         let metadata = try BayerDNGReader().readMetadata(from: dngData)
         let frame = BayerRAWFrame(samples: rawSamples, metadata: metadata)
         let demosaiced = try await bayerDemosaicEngine.demosaic(frame: frame)
-        // BayerDemosaicEngine already applies CCM, sRGB tone curve, and EXIF orientation into `rgbaBytes`.
-        guard let jpeg = Self.encodeJPEG(rgbaBytes: demosaiced.rgbaBytes, width: demosaiced.width, height: demosaiced.height) else {
+        let finalRGBABytes: [UInt8]
+        if curve != .agXInspired {
+            let pixelCount = demosaiced.width * demosaiced.height
+            var linearRGB = [Float](repeating: 0.0, count: pixelCount * 3)
+            for pIdx in 0..<pixelCount {
+                let sIdx = pIdx * 4
+                let dIdx = pIdx * 3
+                linearRGB[dIdx] = pow(Float(demosaiced.rgbaBytes[sIdx]) / 255.0, 2.2)
+                linearRGB[dIdx + 1] = pow(Float(demosaiced.rgbaBytes[sIdx + 1]) / 255.0, 2.2)
+                linearRGB[dIdx + 2] = pow(Float(demosaiced.rgbaBytes[sIdx + 2]) / 255.0, 2.2)
+            }
+            let tmCfg = ToneMappingConfiguration(curve: curve, enable48To24MPSupersampling: false, enableDeconvolution: false)
+            if let mapped = try? await toneMapper.toneMap(
+                linearRGBFloats: linearRGB,
+                width: demosaiced.width,
+                height: demosaiced.height,
+                config: tmCfg
+            ) {
+                finalRGBABytes = mapped.rgbaBytes
+            } else {
+                finalRGBABytes = demosaiced.rgbaBytes
+            }
+        } else {
+            finalRGBABytes = demosaiced.rgbaBytes
+        }
+        guard let jpeg = Self.encodeJPEG(
+            rgbaBytes: finalRGBABytes,
+            width: demosaiced.width,
+            height: demosaiced.height,
+            sourceMetadataFrom: dngData
+        ) else {
             throw CameraError.captureFailed(reason: "Unable to encode developed RAW image.")
         }
         return OrchestratedCaptureOutput(
@@ -210,10 +251,12 @@ public actor ComputationalCaptureOrchestrator {
 
     public func applyProSkinProcessing(
         jpegData: Data,
-        parameters: SkinSmoothingEditParameters
+        parameters: SkinSmoothingEditParameters,
+        stripGPS: Bool = false
     ) async -> Data? {
         guard parameters.isEffectivelyActive else { return jpegData }
-        guard let decoded = Self.decodeRGBAFloat(from: jpegData, maxDimension: 3072) else { return nil }
+        let maxDim = Self.thermalSafeMaxDimension(defaultMax: 4032)
+        guard let decoded = Self.decodeRGBAFloat(from: jpegData, maxDimension: maxDim) else { return nil }
 
         let faces: [DetectedFaceLandmarks]
         if parameters.protectFacialFeatures {
@@ -231,7 +274,13 @@ public actor ComputationalCaptureOrchestrator {
         )
         switch outcome {
         case .completed(let result):
-            return Self.encodeJPEG(rgbaFloat: result.rgbaFloat, width: result.width, height: result.height)
+            return Self.encodeJPEG(
+                rgbaFloat: result.rgbaFloat,
+                width: result.width,
+                height: result.height,
+                sourceMetadataFrom: jpegData,
+                stripGPS: stripGPS
+            )
         case .bypassedOriginal, .cancelledForThermalBudget:
             return jpegData
         }
@@ -245,6 +294,8 @@ public actor ComputationalCaptureOrchestrator {
         depthWidth: Int,
         depthHeight: Int,
         matteBytes: [UInt8]? = nil,
+        matteWidth: Int? = nil,
+        matteHeight: Int? = nil,
         refocus: DepthRefocusEditParameters
     ) async -> OrchestratedCaptureOutput? {
         guard refocus.isEnabled, depthWidth > 0, depthHeight > 0,
@@ -252,11 +303,21 @@ public actor ComputationalCaptureOrchestrator {
             return nil
         }
         let start = ContinuousClock.now
-        guard let decoded = Self.decodeRGBA8(from: jpegData, maxDimension: 2048) else { return nil }
+        let maxDim = Self.thermalSafeMaxDimension(defaultMax: 3072)
+        guard let decoded = Self.decodeRGBA8(from: jpegData, maxDimension: maxDim) else { return nil }
         let w = decoded.width
         let h = decoded.height
 
-        let alignedMatte: [UInt8]? = (matteBytes?.count == w * h) ? matteBytes : nil
+        let alignedMatte: [UInt8]? = {
+            guard let matteBytes, !matteBytes.isEmpty else { return nil }
+            if matteBytes.count == w * h {
+                return matteBytes
+            }
+            if let mw = matteWidth, let mh = matteHeight, mw > 0, mh > 0, matteBytes.count == mw * mh {
+                return Self.resampleMatte(matteBytes, srcW: mw, srcH: mh, dstW: w, dstH: h)
+            }
+            return nil
+        }()
         guard let refined = try? await depthRefiner.refine(
             guideRGBABytes: decoded.rgbaBytes,
             guideWidth: w,
@@ -306,7 +367,12 @@ public actor ComputationalCaptureOrchestrator {
             height: h,
             config: bokehConfig
         )
-        guard let jpeg = Self.encodeJPEG(rgbaFloat: rendered.rgbaFloat, width: w, height: h) else {
+        guard let jpeg = Self.encodeJPEG(
+            rgbaFloat: rendered.rgbaFloat,
+            width: w,
+            height: h,
+            sourceMetadataFrom: jpegData
+        ) else {
             return nil
         }
         return OrchestratedCaptureOutput(
@@ -366,7 +432,49 @@ public actor ComputationalCaptureOrchestrator {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    private static func encodeJPEG(rgbaBytes: [UInt8], width: Int, height: Int) -> Data? {
+    private static func thermalSafeMaxDimension(defaultMax: Int) -> Int {
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical:
+            return min(defaultMax, 2048)
+        default:
+            return defaultMax
+        }
+    }
+
+    private static func resampleMatte(_ src: [UInt8], srcW: Int, srcH: Int, dstW: Int, dstH: Int) -> [UInt8] {
+        var dst = [UInt8](repeating: 0, count: dstW * dstH)
+        let scaleX = Float(max(srcW - 1, 0)) / Float(max(dstW - 1, 1))
+        let scaleY = Float(max(srcH - 1, 0)) / Float(max(dstH - 1, 1))
+        for y in 0..<dstH {
+            let fy = Float(y) * scaleY
+            let y0 = Int(floor(fy))
+            let y1 = min(y0 + 1, srcH - 1)
+            let ty = fy - Float(y0)
+            for x in 0..<dstW {
+                let fx = Float(x) * scaleX
+                let x0 = Int(floor(fx))
+                let x1 = min(x0 + 1, srcW - 1)
+                let tx = fx - Float(x0)
+                let v00 = Float(src[y0 * srcW + x0])
+                let v10 = Float(src[y0 * srcW + x1])
+                let v01 = Float(src[y1 * srcW + x0])
+                let v11 = Float(src[y1 * srcW + x1])
+                let top = v00 + (v10 - v00) * tx
+                let bot = v01 + (v11 - v01) * tx
+                let val = top + (bot - top) * ty
+                dst[y * dstW + x] = UInt8(min(max(val.rounded(), 0), 255))
+            }
+        }
+        return dst
+    }
+
+    private static func encodeJPEG(
+        rgbaBytes: [UInt8],
+        width: Int,
+        height: Int,
+        sourceMetadataFrom: Data? = nil,
+        stripGPS: Bool = false
+    ) -> Data? {
         let cs = CGColorSpaceCreateDeviceRGB()
         let dataCopy = Data(rgbaBytes)
         guard let provider = CGDataProvider(data: dataCopy as CFData),
@@ -391,16 +499,36 @@ public actor ComputationalCaptureOrchestrator {
         }
         CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
-        return out as Data
+        let rawJPEG = out as Data
+        if let sourceData = sourceMetadataFrom {
+            let meta = MetadataPreservationManager.extractMetadata(from: sourceData)
+            if !meta.isEmpty,
+               let withMeta = MetadataPreservationManager.embedMetadata(into: rawJPEG, sourceMetadata: meta, stripGPS: stripGPS) {
+                return withMeta
+            }
+        }
+        return rawJPEG
     }
 
-    private static func encodeJPEG(rgbaFloat: [Float], width: Int, height: Int) -> Data? {
+    private static func encodeJPEG(
+        rgbaFloat: [Float],
+        width: Int,
+        height: Int,
+        sourceMetadataFrom: Data? = nil,
+        stripGPS: Bool = false
+    ) -> Data? {
         var bytes = [UInt8](repeating: 0, count: rgbaFloat.count)
         for i in 0..<rgbaFloat.count {
             let v = rgbaFloat[i].isFinite ? min(max(rgbaFloat[i], 0.0), 1.0) : 0.0
             bytes[i] = UInt8((v * 255.0).rounded())
         }
-        return encodeJPEG(rgbaBytes: bytes, width: width, height: height)
+        return encodeJPEG(
+            rgbaBytes: bytes,
+            width: width,
+            height: height,
+            sourceMetadataFrom: sourceMetadataFrom,
+            stripGPS: stripGPS
+        )
     }
 
     private static func estimateSharpness(rgbaBytes: [UInt8], width: Int, height: Int) -> Double {

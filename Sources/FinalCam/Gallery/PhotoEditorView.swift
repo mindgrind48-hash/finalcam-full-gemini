@@ -35,11 +35,7 @@ public struct PhotoEditorView: View {
     @State private var stripGPSOnExport: Bool = false
     private let bokehStore = BokehPreferenceStore()
     @State private var extendedBokeh: ExtendedBokehParameters = BokehPreferenceStore().load()
-    @State private var burstCandidates: [BurstFrameCandidate] = [
-        BurstFrameCandidate(frameIndex: 0, evOffset: -2.0, sharpnessScore: 0.78, isRecommendedSharpest: false),
-        BurstFrameCandidate(frameIndex: 1, evOffset: 0.0, sharpnessScore: 0.94, isRecommendedSharpest: true),
-        BurstFrameCandidate(frameIndex: 2, evOffset: 1.5, sharpnessScore: 0.85, isRecommendedSharpest: false)
-    ]
+    @State private var burstCandidates: [BurstFrameCandidate] = []
     @State private var selectedBurstReferenceIndex: Int = 1
 
     public init(
@@ -263,7 +259,7 @@ public struct PhotoEditorView: View {
                         isShowingOriginal: $isShowingOriginal
                     )
                     .onChange(of: workingRecipe) { _, _ in
-                        schedulePreviewRender()
+                        commitWorkingRecipe()
                     }
                 }
                 .font(.caption.weight(.semibold))
@@ -276,6 +272,11 @@ public struct PhotoEditorView: View {
                         parameters: $extendedBokeh,
                         onCommit: {
                             bokehStore.save(extendedBokeh)
+                            var refocus = workingRecipe.depthRefocus ?? DepthRefocusEditParameters()
+                            refocus.isEnabled = true
+                            refocus.simulatedApertureFStop = extendedBokeh.simulatedApertureFNumber
+                            workingRecipe.depthRefocus = refocus
+                            commitWorkingRecipe()
                             statusBanner = String(
                                 format: "Bokeh updated: ƒ/%.1f • %.0fmm",
                                 extendedBokeh.simulatedApertureFNumber,
@@ -289,20 +290,22 @@ public struct PhotoEditorView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
 
-                // Burst Frame Sharpness Picker (Pin Reference Frame)
-                DisclosureGroup("Burst Frame Picker") {
-                    BurstFramePickerView(
-                        candidates: burstCandidates,
-                        selectedReferenceIndex: $selectedBurstReferenceIndex,
-                        onSelectReference: { index in
-                            statusBanner = "Pinned burst frame #\(index + 1) as merge reference."
-                        }
-                    )
-                    .padding(.top, 6)
+                // Burst Frame Sharpness Picker (only shown when real multi-frame burst candidates exist)
+                if !burstCandidates.isEmpty {
+                    DisclosureGroup("Burst Frame Picker") {
+                        BurstFramePickerView(
+                            candidates: burstCandidates,
+                            selectedReferenceIndex: $selectedBurstReferenceIndex,
+                            onSelectReference: { index in
+                                statusBanner = "Pinned burst frame #\(index + 1) as merge reference."
+                            }
+                        )
+                        .padding(.top, 6)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
 
                 // Tone & Color Sliders
                 VStack(spacing: 10) {
@@ -455,9 +458,15 @@ public struct PhotoEditorView: View {
 
         do {
             try await recipeStore.saveRecipe(workingRecipe, for: asset.id)
+            let useOrchestratorSkin = workingRecipe.skinProcessing?.isEffectivelyActive == true
+            var baseRecipe = workingRecipe
+            if useOrchestratorSkin {
+                // Avoid double skin smoothing: let orchestrator.applyProSkinProcessing handle Pro skin pass once.
+                baseRecipe.skinProcessing = nil
+            }
             guard var jpegData = await imageProcessor.renderJPEGData(
                 from: originalData,
-                recipe: workingRecipe,
+                recipe: baseRecipe,
                 compressionQuality: 0.94,
                 customLUT: customLUT,
                 preserveMetadata: true,
@@ -467,7 +476,11 @@ public struct PhotoEditorView: View {
                 return
             }
             if let skinParams = workingRecipe.skinProcessing, skinParams.isEffectivelyActive,
-               let skinProcessed = await orchestrator.applyProSkinProcessing(jpegData: jpegData, parameters: skinParams) {
+               let skinProcessed = await orchestrator.applyProSkinProcessing(
+                   jpegData: jpegData,
+                   parameters: skinParams,
+                   stripGPS: stripGPSOnExport
+               ) {
                 jpegData = skinProcessed
             }
             _ = try await libraryService.saveEditedCopy(jpegData: jpegData, sourceIdentifier: asset.id)

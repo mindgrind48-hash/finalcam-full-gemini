@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import CameraEngine
 import CoreGraphics
+@preconcurrency import CoreLocation
 @preconcurrency import CoreImage
 import Foundation
 @preconcurrency import ImageIO
@@ -21,6 +22,7 @@ public final class CameraViewModel {
     public let longExposureEngine: HandheldLongExposureEngine
     public let vaultStore: CaptureFirstVaultStore = CaptureFirstVaultStore()
     public let computationalOrchestrator: ComputationalCaptureOrchestrator = ComputationalCaptureOrchestrator()
+    public let settingsStore: AppSettingsStore = AppSettingsStore()
 
     public private(set) var sessionState: CameraSessionState = .idle
     public private(set) var activePosition: CameraPosition = .back
@@ -300,6 +302,9 @@ public final class CameraViewModel {
             if !supportsFlash {
                 flashPreference = .off
             }
+            await applySavedSettingsDefaults()
+            _ = try? await vaultStore.recoverIncompleteMerges()
+            _ = await vaultStore.pruneOldBundles(keepingMostRecent: 8)
             motionMeter.start()
             await startSessionEventListener()
             await startViewfinderTelemetryLoop()
@@ -1057,12 +1062,30 @@ public final class CameraViewModel {
         let activeFlash = supportsFlash ? flashPreference : .off
 
         // Phase 18 Mode 1: Process Zero (lowest-processing capture on any active lens)
+        let captureLocation = activeCaptureLocation
+
         if isProcessZeroEnabled {
             do {
                 let payload = try await sessionActor.captureProcessZeroPhoto(flashMode: activeFlash)
-                lastVerifiedCaptureFormat = payload.verifiedFormat
-                lastFusionSummary = "Process Zero • \(payload.verifiedFormat.displayLabel)"
-                _ = try await libraryService.saveCapturedPhoto(payload)
+                if !payload.verifiedFormat.isRawContainer,
+                   aspectRatio != .fourByThree,
+                   let cropped = Self.cropJPEGData(payload.data, to: aspectRatio) {
+                    let croppedPayload = CapturedPhotoPayload(
+                        data: cropped,
+                        fileExtension: "jpg",
+                        isMirrored: payload.isMirrored,
+                        capturedAt: payload.capturedAt,
+                        verifiedFormat: .jpeg,
+                        isRawPhoto: false
+                    )
+                    lastVerifiedCaptureFormat = .jpeg
+                    lastFusionSummary = "Process Zero • JPEG (\(aspectRatio.displayLabel))"
+                    _ = try await libraryService.saveCapturedPhoto(croppedPayload, location: captureLocation)
+                } else {
+                    lastVerifiedCaptureFormat = payload.verifiedFormat
+                    lastFusionSummary = "Process Zero • \(payload.verifiedFormat.displayLabel)"
+                    _ = try await libraryService.saveCapturedPhoto(payload, location: captureLocation)
+                }
                 await refreshLatestThumbnail()
             } catch {
                 showBanner(error.localizedDescription)
@@ -1073,6 +1096,9 @@ public final class CameraViewModel {
         // Phase 18 Mode 2: Handheld 15-frame Long Exposure (Smooth / Light Trails)
         if isLongExposureEnabled {
             do {
+                if activeFlash != .off {
+                    showBanner("Flash disabled during multi-frame Long Exposure.")
+                }
                 let config = LongExposureConfig(style: longExposureStyle, targetFrameCount: 15)
                 var burstData: [Data] = []
                 for _ in 0..<config.targetFrameCount {
@@ -1080,8 +1106,9 @@ public final class CameraViewModel {
                     burstData.append(frame.data)
                 }
                 let result = try await longExposureEngine.merge(frameDataList: burstData, config: config)
+                let finalBytes = await finalizeRenderedPhoto(result.jpegData)
                 let mergedPayload = CapturedPhotoPayload(
-                    data: result.jpegData,
+                    data: finalBytes,
                     fileExtension: "jpg",
                     isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
                     capturedAt: Date(),
@@ -1096,8 +1123,8 @@ public final class CameraViewModel {
                     result.inputFrameCount,
                     result.measuredProcessingMilliseconds
                 )
-                latestThumbnail = Self.makeDownsampledThumbnail(from: result.jpegData)
-                _ = try await libraryService.saveCapturedPhoto(mergedPayload)
+                latestThumbnail = Self.makeDownsampledThumbnail(from: finalBytes)
+                _ = try await libraryService.saveCapturedPhoto(mergedPayload, location: captureLocation)
                 await refreshLatestThumbnail()
             } catch {
                 showBanner(error.localizedDescription)
@@ -1113,9 +1140,42 @@ public final class CameraViewModel {
                     pinnedReferenceIndex: pinnedBracketReferenceIndex,
                     isManualEV: true
                 )
-                let bracketResult = try await sessionActor.capturePhotoBracket(plan: plan, flashMode: activeFlash)
+                let bracketResult = try await sessionActor.capturePhotoBracket(plan: plan, flashMode: .off)
                 let framesData = bracketResult.frames.map(\.payload.data)
-                if let fused = await hdrNightFusionActor.fuseHDR(framesData: framesData) {
+                let curve = Self.toneMappingCurve(for: selectedHDREngine)
+                if let orchestrated = await computationalOrchestrator.fuseHDRWithToneMapAndGainMap(
+                    framesData: framesData,
+                    evOffsets: manualBracketEVOffsets,
+                    curve: curve
+                ) {
+                    let finalized = await finalizeRenderedPhotoWithFormat(
+                        orchestrated.imageData,
+                        originalExtension: orchestrated.fileExtension
+                    )
+                    await persistSourceFramesToVault(
+                        frames: bracketResult.frames.map(\.payload),
+                        mergedData: finalized.data,
+                        route: .twoStageAuraHDR5Frame
+                    )
+                    let fusedPayload = CapturedPhotoPayload(
+                        data: finalized.data,
+                        fileExtension: finalized.fileExtension,
+                        isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
+                        capturedAt: Date(),
+                        verifiedFormat: finalized.verifiedFormat,
+                        isRawPhoto: false
+                    )
+                    lastVerifiedCaptureFormat = finalized.verifiedFormat
+                    lastFusionSummary = String(
+                        format: "EV Bracket %df (%@) • %.0f ms",
+                        bracketResult.frames.count,
+                        selectedHDREngine.shortBadge,
+                        orchestrated.measuredMilliseconds
+                    )
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: finalized.data)
+                    _ = try await libraryService.saveCapturedPhoto(fusedPayload, location: captureLocation)
+                    await refreshLatestThumbnail()
+                } else if let fused = await hdrNightFusionActor.fuseHDR(framesData: framesData) {
                     let finalBytes = await finalizeRenderedPhoto(fused.jpegData)
                     await persistSourceFramesToVault(
                         frames: bracketResult.frames.map(\.payload),
@@ -1138,10 +1198,10 @@ public final class CameraViewModel {
                         fused.measuredProcessingMilliseconds
                     )
                     latestThumbnail = Self.makeDownsampledThumbnail(from: finalBytes)
-                    _ = try await libraryService.saveCapturedPhoto(fusedPayload)
+                    _ = try await libraryService.saveCapturedPhoto(fusedPayload, location: captureLocation)
                     await refreshLatestThumbnail()
                 } else if let ref = bracketResult.pinnedReferenceFrame {
-                    _ = try await libraryService.saveCapturedPhoto(ref.payload)
+                    _ = try await libraryService.saveCapturedPhoto(ref.payload, location: captureLocation)
                     await refreshLatestThumbnail()
                 }
             } catch {
@@ -1161,19 +1221,25 @@ public final class CameraViewModel {
 
         do {
             if bracketPlan.mode == .standard || bracketPlan.frameCount <= 1 {
-                let payload = try await sessionActor.capturePhoto(flashMode: activeFlash)
+                let payload = try await sessionActor.capturePhoto(
+                    flashMode: activeFlash,
+                    includeDepth: isPortraitModeEnabled
+                )
                 lastVerifiedCaptureFormat = payload.verifiedFormat
                 lastFusionSummary = nil
+                let portraitMatte = payload.depthPayload?.portraitEffectsMatte
                 if isPortraitModeEnabled,
                    !payload.verifiedFormat.isRawContainer,
                    ProcessInfo.processInfo.thermalState != .critical,
                    let depthMap = payload.depthPayload?.depthMap,
                    let opticalOutput = await computationalOrchestrator.applyDepthOpticalBokeh(
                        jpegData: payload.data,
-                       depthValues: depthMap.values,
+                       depthValues: depthMap.depthValuesInMeters(),
                        depthWidth: depthMap.width,
                        depthHeight: depthMap.height,
-                       matteBytes: payload.depthPayload?.portraitEffectsMatte?.alphaBytes,
+                       matteBytes: portraitMatte?.alphaBytes,
+                       matteWidth: portraitMatte?.width,
+                       matteHeight: portraitMatte?.height,
                        refocus: DepthRefocusEditParameters(
                            isEnabled: true,
                            simulatedApertureFStop: portraitConfig.simulatedApertureFNumber
@@ -1194,7 +1260,7 @@ public final class CameraViewModel {
                         isRawPhoto: false,
                         depthPayload: payload.depthPayload
                     )
-                    _ = try await libraryService.saveCapturedPhoto(portraitPayload)
+                    _ = try await libraryService.saveCapturedPhoto(portraitPayload, location: captureLocation)
                     latestThumbnail = Self.makeDownsampledThumbnail(from: styledPortrait)
                 } else if isPortraitModeEnabled,
                    !payload.verifiedFormat.isRawContainer,
@@ -1214,7 +1280,7 @@ public final class CameraViewModel {
                         verifiedFormat: .jpeg,
                         isRawPhoto: false
                     )
-                    _ = try await libraryService.saveCapturedPhoto(portraitPayload)
+                    _ = try await libraryService.saveCapturedPhoto(portraitPayload, location: captureLocation)
                     latestThumbnail = Self.makeDownsampledThumbnail(from: styledPortrait)
                 } else if !payload.verifiedFormat.isRawContainer,
                           (activeLookPreset != .natural || aspectRatio != .fourByThree),
@@ -1228,10 +1294,10 @@ public final class CameraViewModel {
                         verifiedFormat: .jpeg,
                         isRawPhoto: false
                     )
-                    _ = try await libraryService.saveCapturedPhoto(styledPayload)
+                    _ = try await libraryService.saveCapturedPhoto(styledPayload, location: captureLocation)
                     latestThumbnail = Self.makeDownsampledThumbnail(from: styledBytes)
                 } else {
-                    _ = try await libraryService.saveCapturedPhoto(payload)
+                    _ = try await libraryService.saveCapturedPhoto(payload, location: captureLocation)
                     latestThumbnail = Self.makeDownsampledThumbnail(from: payload.data)
                 }
                 await refreshLatestThumbnail()
@@ -1298,40 +1364,54 @@ public final class CameraViewModel {
                 let burstFrames = burstPayloads.map(\.data)
                 var orchestratedOutput: OrchestratedCaptureOutput?
                 if bracketPlan.mode == .autoHDR {
-                    orchestratedOutput = await computationalOrchestrator.fuseHDRWithToneMapAndGainMap(
-                        framesData: burstFrames,
-                        evOffsets: bracketPlan.exposureBiasOffsetsEV
-                    )
+                    if selectedHDREngine == .wronskiMFSR {
+                        orchestratedOutput = await computationalOrchestrator.superResolveNightBurst(
+                            framesData: burstFrames,
+                            scaleFactor: 1.5
+                        )
+                    } else {
+                        orchestratedOutput = await computationalOrchestrator.fuseHDRWithToneMapAndGainMap(
+                            framesData: burstFrames,
+                            evOffsets: bracketPlan.exposureBiasOffsetsEV,
+                            curve: Self.toneMappingCurve(for: selectedHDREngine)
+                        )
+                    }
                 } else {
                     orchestratedOutput = await computationalOrchestrator.superResolveNightBurst(
                         framesData: burstFrames,
-                        scaleFactor: 1.0
+                        scaleFactor: (selectedHDREngine == .wronskiMFSR) ? 1.5 : 1.0
                     )
                 }
 
                 if let orchestrated = orchestratedOutput {
-                    let finalBytes = await finalizeRenderedPhoto(orchestrated.imageData)
+                    let finalized = await finalizeRenderedPhotoWithFormat(
+                        orchestrated.imageData,
+                        originalExtension: orchestrated.fileExtension
+                    )
                     await persistSourceFramesToVault(
                         frames: burstPayloads,
-                        mergedData: finalBytes,
+                        mergedData: finalized.data,
                         route: bracketPlan.mode == .autoHDR ? .twoStageAuraHDR5Frame : .nightMultiFrameBurst
                     )
                     let fusedPayload = CapturedPhotoPayload(
-                        data: finalBytes,
-                        fileExtension: orchestrated.fileExtension,
+                        data: finalized.data,
+                        fileExtension: finalized.fileExtension,
                         isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
                         capturedAt: Date(),
-                        verifiedFormat: orchestrated.fileExtension == "heic" ? .heif : .jpeg,
+                        verifiedFormat: finalized.verifiedFormat,
                         isRawPhoto: false
                     )
                     lastVerifiedCaptureFormat = fusedPayload.verifiedFormat
+                    let portraitTag = (isPortraitModeEnabled && enableNightInPortrait && bracketPlan.mode == .nightMultiFrame) ? " + Night Portrait" : ""
                     lastFusionSummary = String(
-                        format: "%@ • %.0f ms",
+                        format: "%@ [%@%@] • %.0f ms",
                         orchestrated.engineSummary,
+                        selectedHDREngine.shortBadge,
+                        portraitTag,
                         orchestrated.measuredMilliseconds
                     )
-                    latestThumbnail = Self.makeDownsampledThumbnail(from: finalBytes)
-                    _ = try await libraryService.saveCapturedPhoto(fusedPayload)
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: finalized.data)
+                    _ = try await libraryService.saveCapturedPhoto(fusedPayload, location: captureLocation)
                     await refreshLatestThumbnail()
                     return
                 }
@@ -1373,11 +1453,11 @@ public final class CameraViewModel {
                         result.measuredProcessingMilliseconds
                     )
                     latestThumbnail = Self.makeDownsampledThumbnail(from: finalBytes)
-                    _ = try await libraryService.saveCapturedPhoto(fusedPayload)
+                    _ = try await libraryService.saveCapturedPhoto(fusedPayload, location: captureLocation)
                     await refreshLatestThumbnail()
                 } else if let fallbackPayload = burstPayloads.first {
                     lastVerifiedCaptureFormat = fallbackPayload.verifiedFormat
-                    _ = try await libraryService.saveCapturedPhoto(fallbackPayload)
+                    _ = try await libraryService.saveCapturedPhoto(fallbackPayload, location: captureLocation)
                     await refreshLatestThumbnail()
                 }
             }
@@ -1481,9 +1561,56 @@ public final class CameraViewModel {
         sessionEventTask = nil
     }
 
+    private var activeCaptureLocation: CLLocation? {
+        guard isGeotaggingEnabled, let coord = locationProvider.latestCoordinate else {
+            return nil
+        }
+        return CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: coord.latitude, longitude: coord.longitude),
+            altitude: coord.altitudeMeters ?? 0.0,
+            horizontalAccuracy: coord.horizontalAccuracyMeters,
+            verticalAccuracy: coord.altitudeMeters != nil ? 10.0 : -1.0,
+            timestamp: coord.timestamp
+        )
+    }
+
+    private func applySavedSettingsDefaults() async {
+        let saved = await settingsStore.load()
+        proOverlayOptions.showLiveHistogram = saved.showLiveHistogramByDefault
+        proOverlayOptions.showHorizonLevel = saved.showHorizonLevelByDefault
+        proOverlayOptions.showZebraStripes = saved.showZebraStripesByDefault
+        proOverlayOptions.zebraThreshold = Float(saved.zebraThreshold)
+        proOverlayOptions.showFocusPeaking = saved.showFocusPeakingByDefault
+    }
+
+    private static func toneMappingCurve(for profile: HDREngineProfile) -> ToneMappingCurve {
+        switch profile {
+        case .hdrMergePoisson, .googleHDRPlus6f, .photonQuadESD4D, .appleSmartHDR:
+            return .logLogisticSigmoid
+        default:
+            return .agXInspired
+        }
+    }
+
     /// Applies the active non-destructive look preset and matches the on-screen 16:9 or 1:1 crop.
     private func finalizeRenderedPhoto(_ jpegData: Data) async -> Data {
-        var working = jpegData
+        let result = await finalizeRenderedPhotoWithFormat(jpegData, originalExtension: "jpg")
+        return result.data
+    }
+
+    /// Preserves original HEIC/Gain Map container untouched when no look or crop is active;
+    /// updates file extension and format truthfully to JPEG whenever re-encoding occurs.
+    private func finalizeRenderedPhotoWithFormat(
+        _ inputData: Data,
+        originalExtension: String
+    ) async -> (data: Data, fileExtension: String, verifiedFormat: PhotoFormatOption) {
+        let normalizedExt = originalExtension.lowercased()
+        if activeLookPreset == .natural && aspectRatio == .fourByThree {
+            let fmt: PhotoFormatOption = (normalizedExt == "heic") ? .heif : .jpeg
+            return (inputData, normalizedExt.isEmpty ? "jpg" : normalizedExt, fmt)
+        }
+        var working = inputData
+        var didReencodeToJPEG = false
         if activeLookPreset != .natural,
            let styled = await imageProcessor.renderJPEGData(
                from: working,
@@ -1491,12 +1618,18 @@ public final class CameraViewModel {
                compressionQuality: 0.92
            ) {
             working = styled
+            didReencodeToJPEG = true
         }
         if aspectRatio != .fourByThree,
            let cropped = Self.cropJPEGData(working, to: aspectRatio) {
             working = cropped
+            didReencodeToJPEG = true
         }
-        return working
+        if didReencodeToJPEG {
+            return (working, "jpg", .jpeg)
+        }
+        let fmt: PhotoFormatOption = (normalizedExt == "heic") ? .heif : .jpeg
+        return (working, normalizedExt.isEmpty ? "jpg" : normalizedExt, fmt)
     }
 
     private func persistSourceFramesToVault(
@@ -1522,6 +1655,7 @@ public final class CameraViewModel {
                 data: mergedData
             )
             _ = try? await vaultStore.updateStatus(bundleID: bundle.id, status: .mergedReady, errorMessage: nil)
+            _ = await vaultStore.pruneOldBundles(keepingMostRecent: 8)
         } catch {
             AppLogger.camera.warning("Unable to persist multi-frame source frames to vault: \(error.localizedDescription, privacy: .public)")
         }

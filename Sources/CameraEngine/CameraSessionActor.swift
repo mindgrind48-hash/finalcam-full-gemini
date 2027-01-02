@@ -156,7 +156,7 @@ public actor CameraSessionActor {
             throw CameraError.videoRecordingFailed(reason: "Switch to Video mode before recording.")
         }
         guard isConfigured, session.isRunning else {
-            throw CameraError.captureFailed(reason: "Camera session is not running.")
+            throw CameraError.videoRecordingFailed(reason: "Camera session is not running.")
         }
         guard !isRecordingVideo, !movieFileOutput.isRecording else {
             return
@@ -220,6 +220,7 @@ public actor CameraSessionActor {
             isRecordingVideo = false
         }
 
+        delegate.markIntentionalStop()
         if movieFileOutput.isRecording {
             movieFileOutput.stopRecording()
         }
@@ -894,7 +895,7 @@ public actor CameraSessionActor {
     }
 
     /// Captures a single still photo in the active verified format (HEIF, JPEG, Bayer RAW DNG, or Apple ProRAW DNG).
-    public func capturePhoto(flashMode: FlashPreference = .off) async throws -> CapturedPhotoPayload {
+    public func capturePhoto(flashMode: FlashPreference = .off, includeDepth: Bool = false) async throws -> CapturedPhotoPayload {
         guard isConfigured, session.isRunning else {
             throw CameraError.captureFailed(reason: "Camera session is not running.")
         }
@@ -913,7 +914,7 @@ public actor CameraSessionActor {
             }
         }
 
-        let (settings, effectiveFormat) = try makePhotoSettings(for: selectedPhotoFormat)
+        let (settings, effectiveFormat) = try makePhotoSettings(for: selectedPhotoFormat, includeDepth: includeDepth)
 
         let requestedFlash = flashMode.avFlashMode
         if photoOutput.supportedFlashModes.contains(requestedFlash) {
@@ -955,7 +956,7 @@ public actor CameraSessionActor {
         let shouldMirror = (currentPosition == .front) && mirrorFrontPhotos
         configurePhotoConnection(shouldMirror: shouldMirror)
 
-        let (settings, effectiveFormat) = try makePhotoSettings(for: selectedPhotoFormat)
+        let (settings, effectiveFormat) = try makePhotoSettings(for: selectedPhotoFormat, includeDepth: false)
         let requestedFlash = flashMode.avFlashMode
         settings.flashMode = photoOutput.supportedFlashModes.contains(requestedFlash) ? requestedFlash : .off
         if config.preferSpeedPrioritization {
@@ -1043,8 +1044,9 @@ public actor CameraSessionActor {
                 bracketedSettings: bracketedSettings
             )
             settings.isLensStabilizationEnabled = photoOutput.isLensStabilizationDuringBracketedCaptureSupported
-            let requestedFlash = flashMode.avFlashMode
-            settings.flashMode = photoOutput.supportedFlashModes.contains(requestedFlash) ? requestedFlash : .off
+            // AVFoundation forbids flashMode != .off on AVCapturePhotoBracketSettings and throws NSInvalidArgumentException.
+            _ = flashMode
+            settings.flashMode = .off
             let uniqueID = settings.uniqueID
 
             let chunkFrames: [BracketFramePayload] = try await withCheckedThrowingContinuation { continuation in
@@ -1125,7 +1127,7 @@ public actor CameraSessionActor {
         inFlightBracketDelegates.removeValue(forKey: uniqueID)
     }
 
-    private func makePhotoSettings(for format: PhotoFormatOption) throws -> (AVCapturePhotoSettings, PhotoFormatOption) {
+    private func makePhotoSettings(for format: PhotoFormatOption, includeDepth: Bool = false) throws -> (AVCapturePhotoSettings, PhotoFormatOption) {
         let settings: AVCapturePhotoSettings
         let resolvedFormat: PhotoFormatOption
         switch format {
@@ -1163,13 +1165,27 @@ public actor CameraSessionActor {
             resolvedFormat = .jpeg
         }
 
-        // Request full sensor resolution configured on photoOutput for all still captures.
-        let maxDims = photoOutput.maxPhotoDimensions
-        if maxDims.width > 0 && maxDims.height > 0 {
-            settings.maxPhotoDimensions = maxDims
+        // Select AVFoundation-safe maxPhotoDimensions:
+        // - 12MP Bayer RAW and depth/matte delivery throw NSInvalidArgumentException if paired with 48MP maxPhotoDimensions.
+        let wantsDepthDelivery = includeDepth && !resolvedFormat.isRawContainer && photoOutput.isDepthDataDeliveryEnabled
+        let needsTwelveMPCap = (resolvedFormat == .bayerRAW) || wantsDepthDelivery
+
+        if needsTwelveMPCap {
+            if let device = activeDevice,
+               let safe12MP = device.activeFormat.supportedMaxPhotoDimensions
+                   .filter({ Int($0.width) * Int($0.height) <= 12_500_000 })
+                   .max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) {
+                settings.maxPhotoDimensions = safe12MP
+            }
+        } else {
+            let maxDims = photoOutput.maxPhotoDimensions
+            if maxDims.width > 0 && maxDims.height > 0 {
+                settings.maxPhotoDimensions = maxDims
+            }
         }
-        // Wire native depth & matte delivery whenever supported on non-RAW photo settings.
-        if !resolvedFormat.isRawContainer && photoOutput.isDepthDataDeliveryEnabled {
+
+        // Only request native depth & matte delivery when explicitly requested (e.g., Portrait mode).
+        if wantsDepthDelivery {
             settings.isDepthDataDeliveryEnabled = true
             settings.embedsDepthDataInPhoto = true
             if photoOutput.isPortraitEffectsMatteDeliveryEnabled {

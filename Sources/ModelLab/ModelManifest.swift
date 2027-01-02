@@ -138,7 +138,7 @@ public enum ModelCatalog {
             license: .apache2,
             sourceRepository: "https://huggingface.co/apple/coreml-depth-anything-v2-small",
             estimatedSizeMB: 49,
-            downloadURLString: "https://huggingface.co/apple/coreml-depth-anything-v2-small",
+            downloadURLString: nil,
             summary: "Apache-2.0 Small variant only (Base/Large/Giant excluded due to CC-BY-NC-4.0)."
         ),
         ModelDescriptor(
@@ -149,7 +149,7 @@ public enum ModelCatalog {
             license: .mit,
             sourceRepository: "https://github.com/ZhengPeng7/BiRefNet",
             estimatedSizeMB: 92,
-            downloadURLString: "https://github.com/ZhengPeng7/BiRefNet",
+            downloadURLString: nil,
             summary: "MIT-licensed high-resolution dichotomous foreground and fine-hair matting."
         ),
         ModelDescriptor(
@@ -160,7 +160,7 @@ public enum ModelCatalog {
             license: .apache2,
             sourceRepository: "https://github.com/ZHKKKe/MODNet",
             estimatedSizeMB: 26,
-            downloadURLString: "https://github.com/ZHKKKe/MODNet",
+            downloadURLString: nil,
             summary: "Apache-2.0 lightweight portrait matting optimized for fast mobile execution."
         ),
         ModelDescriptor(
@@ -171,7 +171,7 @@ public enum ModelCatalog {
             license: .mit,
             sourceRepository: "https://github.com/zllrunning/face-parsing.PyTorch",
             estimatedSizeMB: 51,
-            downloadURLString: "https://github.com/zllrunning/face-parsing.PyTorch",
+            downloadURLString: nil,
             summary: "MIT-licensed semantic facial region masks for texture-protected portrait processing."
         ),
         ModelDescriptor(
@@ -182,7 +182,7 @@ public enum ModelCatalog {
             license: .mit,
             sourceRepository: "https://github.com/megvii-research/NAFNet",
             estimatedSizeMB: 68,
-            downloadURLString: "https://github.com/megvii-research/NAFNet",
+            downloadURLString: nil,
             summary: "MIT-licensed nonlinear-activation-free restoration model for natural low-light detail."
         )
     ]

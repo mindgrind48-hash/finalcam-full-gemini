@@ -104,20 +104,17 @@ kernel void finalcam_guided_filter_apply(
     float sx = float(gid.x) * scaleX;
     float sy = float(gid.y) * scaleY;
 
-    // Box-average (a, b) over [-r, r] on the subsampled grid (He et al. Guided Filter Step 4)
+    // Smoothly box-average bilinearly-sampled (a, b) over [-r, r] on the subsampled grid (He et al. Step 4)
     int r = max(u.radius, 1);
-    int cx = clamp(int(round(sx)), 0, int(u.subWidth) - 1);
-    int cy = clamp(int(round(sy)), 0, int(u.subHeight) - 1);
     float3 sumA = float3(0.0f);
     float3 sumB = float3(0.0f);
     float cnt = 0.0f;
     for (int dy = -r; dy <= r; ++dy) {
-        int ny = clamp(cy + dy, 0, int(u.subHeight) - 1);
+        float fy = sy + float(dy);
         for (int dx = -r; dx <= r; ++dx) {
-            int nx = clamp(cx + dx, 0, int(u.subWidth) - 1);
-            uint sIdx = uint(ny) * u.subWidth + uint(nx);
-            sumA += coeffA[sIdx].rgb;
-            sumB += coeffB[sIdx].rgb;
+            float fx = sx + float(dx);
+            sumA += finalcam_sample_bilinear_rgb(coeffA, u.subWidth, u.subHeight, fx, fy);
+            sumB += finalcam_sample_bilinear_rgb(coeffB, u.subWidth, u.subHeight, fx, fy);
             cnt += 1.0f;
         }
     }

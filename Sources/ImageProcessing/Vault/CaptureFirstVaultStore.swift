@@ -41,6 +41,10 @@ public actor CaptureFirstVaultStore {
     ) throws -> CaptureVaultBundleManifest {
         let bundleDir = bundleDirectory(for: id)
         try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        var rootURL = rootDirectory
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        try? rootURL.setResourceValues(resourceValues)
         let manifest = CaptureVaultBundleManifest(id: id, status: .capturedPendingMerge, route: route)
         try writeManifest(manifest)
         return manifest
@@ -202,10 +206,53 @@ public actor CaptureFirstVaultStore {
         }
     }
 
+    /// Prunes completed/failed vault bundles, keeping only the `maxCount` most recent bundles on disk
+    /// so local storage never grows unboundedly across capture sessions.
+    @discardableResult
+    public func pruneOldBundles(keepingMostRecent maxCount: Int = 8) -> Int {
+        guard maxCount >= 0, FileManager.default.fileExists(atPath: rootDirectory.path) else { return 0 }
+        guard let dirs = try? FileManager.default.contentsOfDirectory(
+            at: rootDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+
+        var candidates: [(id: String, date: Date)] = []
+        for dir in dirs {
+            let id = dir.lastPathComponent
+            guard let manifest = try? loadManifest(bundleID: id) else {
+                // Remove unreadable orphaned directories older than retention limit
+                candidates.append((id: id, date: .distantPast))
+                continue
+            }
+            // Never prune an actively merging or pending bundle
+            if manifest.status == .merging || manifest.status == .capturedPendingMerge {
+                continue
+            }
+            let modDate = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            candidates.append((id: id, date: modDate))
+        }
+
+        candidates.sort { $0.date > $1.date }
+        guard candidates.count > maxCount else { return 0 }
+        var removed = 0
+        for item in candidates.dropFirst(maxCount) {
+            if (try? deleteBundle(bundleID: item.id)) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
+
     // MARK: - Private Helpers
 
     private func bundleDirectory(for bundleID: String) -> URL {
-        let safeID = bundleID.replacingOccurrences(of: "/", with: "_")
+        var safeID = bundleID
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+        if safeID.isEmpty || safeID == "." || safeID == ".." {
+            safeID = "bundle_invalid"
+        }
         return rootDirectory.appendingPathComponent(safeID, isDirectory: true)
     }
 

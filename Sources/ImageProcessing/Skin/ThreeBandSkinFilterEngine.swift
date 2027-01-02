@@ -291,10 +291,12 @@ public actor ThreeBandSkinFilterEngine {
             enc1.setBytes(&uniforms, length: MemoryLayout<GuidedFilterUniforms>.stride, index: 3)
             let tgW = max(1, min(statsPipeline.threadExecutionWidth, 16))
             let tgH = max(1, min(statsPipeline.maxTotalThreadsPerThreadgroup / tgW, 16))
-            enc1.dispatchThreads(
-                MTLSize(width: subWidth, height: subHeight, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: tgW, height: tgH, depth: 1)
-            )
+            let tg = MTLSize(width: tgW, height: tgH, depth: 1)
+            if capabilities.supportsNonUniformThreadgroups {
+                enc1.dispatchThreads(MTLSize(width: subWidth, height: subHeight, depth: 1), threadsPerThreadgroup: tg)
+            } else {
+                enc1.dispatchThreadgroups(MTLSize(width: (subWidth + tgW - 1) / tgW, height: (subHeight + tgH - 1) / tgH, depth: 1), threadsPerThreadgroup: tg)
+            }
             enc1.endEncoding()
         } else {
             return nil
@@ -309,10 +311,12 @@ public actor ThreeBandSkinFilterEngine {
             enc2.setBytes(&uniforms, length: MemoryLayout<GuidedFilterUniforms>.stride, index: 4)
             let tgW = max(1, min(applyPipeline.threadExecutionWidth, 16))
             let tgH = max(1, min(applyPipeline.maxTotalThreadsPerThreadgroup / tgW, 16))
-            enc2.dispatchThreads(
-                MTLSize(width: fullWidth, height: fullHeight, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: tgW, height: tgH, depth: 1)
-            )
+            let tg = MTLSize(width: tgW, height: tgH, depth: 1)
+            if capabilities.supportsNonUniformThreadgroups {
+                enc2.dispatchThreads(MTLSize(width: fullWidth, height: fullHeight, depth: 1), threadsPerThreadgroup: tg)
+            } else {
+                enc2.dispatchThreadgroups(MTLSize(width: (fullWidth + tgW - 1) / tgW, height: (fullHeight + tgH - 1) / tgH, depth: 1), threadsPerThreadgroup: tg)
+            }
             enc2.endEncoding()
         } else {
             return nil
@@ -475,10 +479,12 @@ public actor ThreeBandSkinFilterEngine {
 
         let tgW = max(1, min(pipeline.threadExecutionWidth, 16))
         let tgH = max(1, min(pipeline.maxTotalThreadsPerThreadgroup / tgW, 16))
-        encoder.dispatchThreads(
-            MTLSize(width: width, height: height, depth: 1),
-            threadsPerThreadgroup: MTLSize(width: tgW, height: tgH, depth: 1)
-        )
+        let tg = MTLSize(width: tgW, height: tgH, depth: 1)
+        if capabilities.supportsNonUniformThreadgroups {
+            encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: tg)
+        } else {
+            encoder.dispatchThreadgroups(MTLSize(width: (width + tgW - 1) / tgW, height: (height + tgH - 1) / tgH, depth: 1), threadsPerThreadgroup: tg)
+        }
         encoder.endEncoding()
 
         commandBuffer.commit()

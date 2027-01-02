@@ -209,8 +209,17 @@ public actor OpticalBokehEngine {
         let tgWidth = max(1, min(pipeline.threadExecutionWidth, 16))
         let tgHeight = max(1, min(pipeline.maxTotalThreadsPerThreadgroup / tgWidth, 16))
         let threadsPerGroup = MTLSize(width: tgWidth, height: tgHeight, depth: 1)
-        let gridSize = MTLSize(width: width, height: height, depth: 1)
-        encoder.dispatchThreads(gridSize, threadsPerThreadgroup: threadsPerGroup)
+        if capabilities.supportsNonUniformThreadgroups {
+            let gridSize = MTLSize(width: width, height: height, depth: 1)
+            encoder.dispatchThreads(gridSize, threadsPerThreadgroup: threadsPerGroup)
+        } else {
+            let groups = MTLSize(
+                width: (width + tgWidth - 1) / tgWidth,
+                height: (height + tgHeight - 1) / tgHeight,
+                depth: 1
+            )
+            encoder.dispatchThreadgroups(groups, threadsPerThreadgroup: threadsPerGroup)
+        }
         encoder.endEncoding()
 
         commandBuffer.commit()

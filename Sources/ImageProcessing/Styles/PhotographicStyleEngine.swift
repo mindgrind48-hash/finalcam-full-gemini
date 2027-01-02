@@ -137,10 +137,12 @@ public actor PhotographicStyleEngine {
 
         let tgW = max(1, min(pipeline.threadExecutionWidth, 16))
         let tgH = max(1, min(pipeline.maxTotalThreadsPerThreadgroup / tgW, 16))
-        encoder.dispatchThreads(
-            MTLSize(width: width, height: height, depth: 1),
-            threadsPerThreadgroup: MTLSize(width: tgW, height: tgH, depth: 1)
-        )
+        let tg = MTLSize(width: tgW, height: tgH, depth: 1)
+        if capabilities.supportsNonUniformThreadgroups {
+            encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: tg)
+        } else {
+            encoder.dispatchThreadgroups(MTLSize(width: (width + tgW - 1) / tgW, height: (height + tgH - 1) / tgH, depth: 1), threadsPerThreadgroup: tg)
+        }
         encoder.endEncoding()
 
         commandBuffer.commit()

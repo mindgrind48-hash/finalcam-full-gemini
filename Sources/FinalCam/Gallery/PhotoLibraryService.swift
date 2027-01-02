@@ -2,6 +2,7 @@
 @preconcurrency import Photos
 import CameraEngine
 import CoreGraphics
+@preconcurrency import CoreLocation
 import Foundation
 import SharedCore
 import UIKit
@@ -45,11 +46,17 @@ public struct GalleryAssetItem: Identifiable, Sendable, Equatable {
 public actor PhotoLibraryService {
     private let albumTitle = "FinalCam"
     private var pendingFailedVideos: [RecordedVideoPayload] = []
+    private let pendingQueueFileURL: URL
 
-    public init() {}
+    public init() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        self.pendingQueueFileURL = appSupport.appendingPathComponent("FinalCamPendingVideos.json", isDirectory: false)
+        self.pendingFailedVideos = Self.loadPendingQueue(from: self.pendingQueueFileURL)
+    }
 
     /// Saves original captured photo bytes (HEIF, JPEG, Bayer RAW DNG, or Apple ProRAW DNG) untouched into PhotoKit.
-    public func saveCapturedPhoto(_ payload: CapturedPhotoPayload) async throws -> String {
+    public func saveCapturedPhoto(_ payload: CapturedPhotoPayload, location: CLLocation? = nil) async throws -> String {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else {
             throw CameraError.photoLibraryPermissionDenied
@@ -60,6 +67,9 @@ public actor PhotoLibraryService {
 
         try await PHPhotoLibrary.shared().performChanges {
             let creationRequest = PHAssetCreationRequest.forAsset()
+            if let location {
+                creationRequest.location = location
+            }
             let options = PHAssetResourceCreationOptions()
             options.originalFilename = "FinalCam_\(Int(payload.capturedAt.timeIntervalSince1970)).\(payload.fileExtension)"
             creationRequest.addResource(with: .photo, data: payload.data, options: options)
@@ -141,6 +151,7 @@ public actor PhotoLibraryService {
 
             try? FileManager.default.removeItem(at: payload.fileURL)
             pendingFailedVideos.removeAll { $0.fileURL == payload.fileURL }
+            persistPendingQueue()
             let createdLocalID = idBox.get()
             AppLogger.gallery.info("Saved video asset \(createdLocalID, privacy: .public)")
             return createdLocalID
@@ -148,13 +159,18 @@ public actor PhotoLibraryService {
             if FileManager.default.fileExists(atPath: payload.fileURL.path),
                !pendingFailedVideos.contains(where: { $0.fileURL == payload.fileURL }) {
                 pendingFailedVideos.append(payload)
+                persistPendingQueue()
             }
             throw error
         }
     }
 
     public func pendingFailedVideoCount() -> Int {
+        let before = pendingFailedVideos.count
         pendingFailedVideos.removeAll { !FileManager.default.fileExists(atPath: $0.fileURL.path) }
+        if pendingFailedVideos.count != before {
+            persistPendingQueue()
+        }
         return pendingFailedVideos.count
     }
 
@@ -167,6 +183,7 @@ public actor PhotoLibraryService {
                 saved += 1
             }
         }
+        persistPendingQueue()
         return (saved, pendingFailedVideos.count)
     }
 
@@ -175,6 +192,43 @@ public actor PhotoLibraryService {
             try? FileManager.default.removeItem(at: item.fileURL)
         }
         pendingFailedVideos.removeAll()
+        persistPendingQueue()
+    }
+
+    private func persistPendingQueue() {
+        let records = pendingFailedVideos.map { item in
+            PersistedPendingVideo(
+                filePath: item.fileURL.path,
+                durationSeconds: item.durationSeconds,
+                recordedAt: item.recordedAt,
+                resolutionRaw: item.resolution.rawValue,
+                frameRateRaw: item.frameRate.rawValue,
+                codecRaw: item.codec.rawValue
+            )
+        }
+        let dir = pendingQueueFileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(records) {
+            try? data.write(to: pendingQueueFileURL, options: [.atomic])
+        }
+    }
+
+    private static func loadPendingQueue(from url: URL) -> [RecordedVideoPayload] {
+        guard let data = try? Data(contentsOf: url),
+              let records = try? JSONDecoder().decode([PersistedPendingVideo].self, from: data) else {
+            return []
+        }
+        return records.compactMap { rec in
+            guard FileManager.default.fileExists(atPath: rec.filePath) else { return nil }
+            return RecordedVideoPayload(
+                fileURL: URL(fileURLWithPath: rec.filePath),
+                durationSeconds: rec.durationSeconds,
+                recordedAt: rec.recordedAt,
+                resolution: VideoResolutionPreset(rawValue: rec.resolutionRaw) ?? .hd1080p,
+                frameRate: VideoFrameRate(rawValue: rec.frameRateRaw) ?? .fps30,
+                codec: VideoCodecOption(rawValue: rec.codecRaw) ?? .hevc
+            )
+        }
     }
 
     /// Fetches the most recent photos and videos from the FinalCam album (falling back to recent library media).
@@ -229,8 +283,14 @@ public actor PhotoLibraryService {
                 targetSize: targetSize,
                 contentMode: .aspectFill,
                 options: options
-            ) { image, _ in
-                guardBox.resume(returning: image)
+            ) { image, info in
+                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                let hasError = info?[PHImageErrorKey] != nil
+                if isDegraded && !isCancelled && !hasError {
+                    return
+                }
+                guardBox.resume(returning: isCancelled ? nil : image)
             }
         }
     }
@@ -328,4 +388,14 @@ private final class OnceContinuationBox<T: Sendable>: @unchecked Sendable {
         lock.unlock()
         active?.resume(returning: value)
     }
+}
+
+
+private struct PersistedPendingVideo: Codable, Sendable {
+    let filePath: String
+    let durationSeconds: TimeInterval
+    let recordedAt: Date
+    let resolutionRaw: String
+    let frameRateRaw: Int
+    let codecRaw: String
 }
