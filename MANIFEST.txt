@@ -1,5 +1,8 @@
 .github/workflows/ios-ci.yml
 .gitignore
+LICENSE
+PROJECT_PLAN.md
+PROJECT_PROGRESS.md
 Sources/CameraEngine/BracketCaptureController.swift
 Sources/CameraEngine/CameraCapabilities.swift
 Sources/CameraEngine/CameraControlBridge.swift
@@ -132,6 +135,7 @@ Sources/SharedCore/CameraError.swift
 Sources/SharedCore/RuntimeDiagnosticsSnapshot.swift
 Sources/SharedCore/SessionSettingsManager.swift
 Sources/SharedCore/ThermalPolicy.swift
+THIRD_PARTY_NOTICES.md
 Tests/FinalCamTests/AdvancedHDRTests.swift
 Tests/FinalCamTests/BayerRAWTests.swift
 Tests/FinalCamTests/CameraCaptureOptionsTests.swift
@@ -176,4 +180,11 @@ Tests/FinalCamTests/SharedCoreTests.swift
 Tests/FinalCamTests/SkinGuidedFilterTests.swift
 Tests/FinalCamTests/SkinIntegrationRegressionTests.swift
 Tests/FinalCamTests/ToneMappingTests.swift
+docs/ARCHITECTURE.md
+docs/DATA_MODELS.md
+docs/MODEL_LICENSING_AUDIT.md
+docs/PHASE1_RESEARCH.md
+docs/POWERSHELL_GITHUB_GUIDE.md
+docs/PRODUCT_SPEC.md
+docs/TESTING_PLAN.md
 project.yml
