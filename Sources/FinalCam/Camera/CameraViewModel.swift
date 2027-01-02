@@ -1450,7 +1450,8 @@ public final class CameraViewModel {
                     self.sessionState = .failed(message: reason)
                     self.showBanner(reason)
                 case .interruptionEnded:
-                    let name = self.activeLensLabel
+                    let name = self.capabilities?.activeLens.localizedName
+                        ?? (self.activePosition == .front ? "Front Camera" : "Back Camera")
                     self.sessionState = .running(position: self.activePosition, deviceName: name)
                     self.showBanner(nil)
                 case .recordingStarted:

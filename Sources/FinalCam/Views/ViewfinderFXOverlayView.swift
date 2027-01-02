@@ -57,27 +57,26 @@ public struct ViewfinderFXOverlayView: View {
         switch preset {
         case .natural:
             return nil
-        case .vivid:
-            return Color.orange.opacity(0.06)
-        case .crispWarm:
-            return Color.amberPreviewTint
+        case .crispDetail:
+            return Color.crispPreviewTint
         case .softPortrait:
             return Color.pink.opacity(0.05)
-        case .monochrome:
-            return Color.gray.opacity(0.32)
+        case .filmicNeutral:
+            return Color.filmicPreviewTint
         }
     }
 
     private var presetBlendMode: BlendMode {
         switch preset {
-        case .monochrome:
-            return .saturation
-        default:
+        case .natural, .crispDetail, .softPortrait:
             return .softLight
+        case .filmicNeutral:
+            return .overlay
         }
     }
 }
 
 private extension Color {
-    static let amberPreviewTint = Color(red: 1.0, green: 0.72, blue: 0.35).opacity(0.09)
+    static let crispPreviewTint = Color(red: 0.88, green: 0.94, blue: 1.0).opacity(0.06)
+    static let filmicPreviewTint = Color(red: 1.0, green: 0.78, blue: 0.45).opacity(0.08)
 }
