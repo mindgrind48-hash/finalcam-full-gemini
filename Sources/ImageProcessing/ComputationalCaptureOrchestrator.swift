@@ -192,26 +192,16 @@ public actor ComputationalCaptureOrchestrator {
     ) async throws -> OrchestratedCaptureOutput {
         let start = ContinuousClock.now
         let metadata = try BayerDNGReader().readMetadata(from: dngData)
-        let frame = BayerRAWFrame(metadata: metadata, samples: rawSamples)
+        let frame = BayerRAWFrame(samples: rawSamples, metadata: metadata)
         let demosaiced = try await bayerDemosaicEngine.demosaic(frame: frame)
-        let tmConfig = ToneMappingConfiguration(
-            curve: curve,
-            enable48To24MPSupersampling: false,
-            enableDeconvolution: false
-        )
-        let toneMapped = try await toneMapper.toneMap(
-            linearRGBFloats: demosaiced.linearRGBFloats,
-            width: demosaiced.width,
-            height: demosaiced.height,
-            config: tmConfig
-        )
-        guard let jpeg = Self.encodeJPEG(rgbaBytes: toneMapped.rgbaBytes, width: toneMapped.width, height: toneMapped.height) else {
+        // BayerDemosaicEngine already applies CCM, sRGB tone curve, and EXIF orientation into `rgbaBytes`.
+        guard let jpeg = Self.encodeJPEG(rgbaBytes: demosaiced.rgbaBytes, width: demosaiced.width, height: demosaiced.height) else {
             throw CameraError.captureFailed(reason: "Unable to encode developed RAW image.")
         }
         return OrchestratedCaptureOutput(
             imageData: jpeg,
             fileExtension: "jpg",
-            engineSummary: "Bayer RAW Demosaic + AgX",
+            engineSummary: "Bayer RAW Demosaic (\(curve.rawValue))",
             measuredMilliseconds: Self.msSince(start)
         )
     }
@@ -226,9 +216,8 @@ public actor ComputationalCaptureOrchestrator {
         guard let decoded = Self.decodeRGBAFloat(from: jpegData, maxDimension: 3072) else { return nil }
 
         let faces: [DetectedFaceLandmarks]
-        if parameters.protectFacialFeatures,
-           let cgImg = Self.makeCGImageRGBA8(from: jpegData) {
-            faces = FacialLandmarkDetector.detectFaces(in: cgImg, orientation: .up)
+        if parameters.protectFacialFeatures {
+            faces = (try? FacialLandmarkDetector().detectLandmarks(in: jpegData)) ?? []
         } else {
             faces = []
         }

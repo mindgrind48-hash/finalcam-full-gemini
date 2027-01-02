@@ -6,6 +6,14 @@ import Foundation
 import SharedCore
 import UIKit
 
+/// Sendable wrapper transferring an `AVPlayerItem` from `PhotoLibraryService` to `@MainActor` UI.
+public struct SendablePlayerItemBox: @unchecked Sendable {
+    public let playerItem: AVPlayerItem
+    public init(_ playerItem: AVPlayerItem) {
+        self.playerItem = playerItem
+    }
+}
+
 /// Lightweight Sendable descriptor for a photo or video stored in the user's Photo Library.
 public struct GalleryAssetItem: Identifiable, Sendable, Equatable {
     public let id: String
@@ -227,8 +235,8 @@ public actor PhotoLibraryService {
         }
     }
 
-    /// Loads an `AVPlayerItem` for in-gallery video playback.
-    public func loadVideoPlayerItem(for localIdentifier: String) async -> AVPlayerItem? {
+    /// Loads an `AVPlayerItem` wrapped in a Sendable box for in-gallery video playback.
+    public func loadVideoPlayerItem(for localIdentifier: String) async -> SendablePlayerItemBox? {
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
         guard let asset = assets.firstObject, asset.mediaType == .video else { return nil }
 
@@ -237,9 +245,9 @@ public actor PhotoLibraryService {
         options.isNetworkAccessAllowed = true
 
         return await withCheckedContinuation { continuation in
-            let guardBox = OnceContinuationBox<AVPlayerItem?>(continuation: continuation)
+            let guardBox = OnceContinuationBox<SendablePlayerItemBox?>(continuation: continuation)
             PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
-                guardBox.resume(returning: item)
+                guardBox.resume(returning: item.map(SendablePlayerItemBox.init))
             }
         }
     }

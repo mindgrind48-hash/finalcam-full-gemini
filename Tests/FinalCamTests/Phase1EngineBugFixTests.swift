@@ -1,6 +1,7 @@
 import XCTest
 import CoreGraphics
 import ImageIO
+import ImageProcessing
 @testable import FinalCam
 
 final class Phase1EngineBugFixTests: XCTestCase {

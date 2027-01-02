@@ -264,8 +264,8 @@ private struct GalleryDetailView: View {
         defer { isLoadingMedia = false }
 
         if asset.isVideo {
-            if let item = await libraryService.loadVideoPlayerItem(for: asset.id) {
-                videoPlayer = AVPlayer(playerItem: item)
+            if let box = await libraryService.loadVideoPlayerItem(for: asset.id) {
+                videoPlayer = AVPlayer(playerItem: box.playerItem)
             } else {
                 loadFailed = true
             }

@@ -1,6 +1,7 @@
 import CoreGraphics
 @preconcurrency import CoreImage
 import Foundation
+@preconcurrency import ImageIO
 import SharedCore
 
 /// Handheld multi-frame long-exposure compositing style.
