@@ -122,6 +122,18 @@ public enum CropAspectRatio: String, CaseIterable, Sendable, Equatable, Codable 
         let originY = (containerSize.height - frameHeight) * 0.5
         return CGRect(x: originX, y: originY, width: frameWidth, height: frameHeight)
     }
+
+    /// Computes the exact pixel-aligned centered crop rectangle for a captured image of `imageSize`
+    /// so saved 16:9 and 1:1 photos match the on-screen viewfinder framing guide 1:1.
+    public func cropRect(forImageSize imageSize: CGSize) -> CGRect {
+        let rect = framingRect(in: imageSize)
+        return CGRect(
+            x: rect.origin.x.rounded(.toNearestOrAwayFromZero),
+            y: rect.origin.y.rounded(.toNearestOrAwayFromZero),
+            width: max(1, rect.size.width.rounded(.toNearestOrAwayFromZero)),
+            height: max(1, rect.size.height.rounded(.toNearestOrAwayFromZero))
+        )
+    }
 }
 
 /// Composition grid overlay styles for the viewfinder.

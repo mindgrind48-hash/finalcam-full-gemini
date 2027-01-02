@@ -21,6 +21,10 @@ public struct RootShellView: View {
     @State private var isShowingGallery: Bool = false
     @State private var isShowingModelLab: Bool = false
     @State private var isShowingSettings: Bool = false
+
+    private var isAnySheetPresented: Bool {
+        isShowingGallery || isShowingModelLab || isShowingSettings
+    }
     @State private var activeDrawer: CameraControlDrawer? = nil
     @State private var upperDeckTab: UpperControlDeckTab? = nil
 
@@ -41,7 +45,7 @@ public struct RootShellView: View {
             case .active:
                 permissions.refreshStatuses()
                 thermalPolicy = ThermalPolicy.current()
-                if permissions.canRunCamera {
+                if permissions.canRunCamera && !isAnySheetPresented {
                     Task { await cameraViewModel.start() }
                 }
             case .background:
@@ -63,6 +67,14 @@ public struct RootShellView: View {
         }
         .sheet(isPresented: $isShowingSettings) {
             SettingsAndDiagnosticsView()
+        }
+        .onChange(of: isAnySheetPresented) { _, presented in
+            if presented {
+                cameraViewModel.cancelCountdown()
+                Task { await cameraViewModel.stop() }
+            } else if scenePhase == .active && permissions.canRunCamera {
+                Task { await cameraViewModel.start() }
+            }
         }
     }
 

@@ -16,7 +16,14 @@ public struct ViewfinderGridOverlay: View {
         GeometryReader { proxy in
             let positions = mode.normalizedLinePositions
             if !positions.isEmpty {
-                let rect = aspectRatio.framingRect(in: proxy.size)
+                let sensorRect = CropAspectRatio.fourByThree.framingRect(in: proxy.size)
+                let inner = aspectRatio.framingRect(in: sensorRect.size)
+                let rect = CGRect(
+                    x: sensorRect.minX + inner.minX,
+                    y: sensorRect.minY + inner.minY,
+                    width: inner.width,
+                    height: inner.height
+                )
                 Canvas { context, _ in
                     var path = Path()
                     for t in positions {
@@ -47,7 +54,14 @@ public struct AspectRatioMaskOverlay: View {
     public var body: some View {
         GeometryReader { proxy in
             if aspectRatio != .fourByThree {
-                let rect = aspectRatio.framingRect(in: proxy.size)
+                let sensorRect = CropAspectRatio.fourByThree.framingRect(in: proxy.size)
+                let inner = aspectRatio.framingRect(in: sensorRect.size)
+                let rect = CGRect(
+                    x: sensorRect.minX + inner.minX,
+                    y: sensorRect.minY + inner.minY,
+                    width: inner.width,
+                    height: inner.height
+                )
                 ZStack {
                     Path { path in
                         path.addRect(CGRect(origin: .zero, size: proxy.size))

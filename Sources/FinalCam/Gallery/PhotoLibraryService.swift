@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 @preconcurrency import Photos
 import CameraEngine
 import CoreGraphics
@@ -35,6 +36,7 @@ public struct GalleryAssetItem: Identifiable, Sendable, Equatable {
 /// Actor encapsulating PhotoKit reads and writes so the main thread never performs library I/O.
 public actor PhotoLibraryService {
     private let albumTitle = "FinalCam"
+    private var pendingFailedVideos: [RecordedVideoPayload] = []
 
     public init() {}
 
@@ -100,40 +102,71 @@ public actor PhotoLibraryService {
         return createdLocalID
     }
 
-    /// Saves a recorded video clip into PhotoKit, links it to the FinalCam album, and removes the temporary file.
+    /// Saves a recorded video clip into PhotoKit, links it to the FinalCam album, and removes the temp file on success.
+    /// If saving fails, preserves the clip in `pendingFailedVideos` so the user can retry or explicitly discard it.
     public func saveRecordedVideo(_ payload: RecordedVideoPayload) async throws -> String {
-        defer {
-            try? FileManager.default.removeItem(at: payload.fileURL)
-        }
+        do {
+            let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            guard status == .authorized || status == .limited else {
+                throw CameraError.photoLibraryPermissionDenied
+            }
 
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited else {
-            throw CameraError.photoLibraryPermissionDenied
-        }
+            let album = try await ensureFinalCamAlbum()
+            let idBox = LockedValueBox<String>("")
+            let fileURL = payload.fileURL
 
-        let album = try await ensureFinalCamAlbum()
-        let idBox = LockedValueBox<String>("")
-        let fileURL = payload.fileURL
+            try await PHPhotoLibrary.shared().performChanges {
+                let creationRequest = PHAssetCreationRequest.forAsset()
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = "FinalCam_\(Int(payload.recordedAt.timeIntervalSince1970)).mov"
+                options.shouldMoveFile = false
+                creationRequest.addResource(with: .video, fileURL: fileURL, options: options)
 
-        try await PHPhotoLibrary.shared().performChanges {
-            let creationRequest = PHAssetCreationRequest.forAsset()
-            let options = PHAssetResourceCreationOptions()
-            options.originalFilename = "FinalCam_\(Int(payload.recordedAt.timeIntervalSince1970)).mov"
-            options.shouldMoveFile = false
-            creationRequest.addResource(with: .video, fileURL: fileURL, options: options)
-
-            if let placeholder = creationRequest.placeholderForCreatedAsset {
-                idBox.set(placeholder.localIdentifier)
-                if let album,
-                   let albumChangeRequest = PHAssetCollectionChangeRequest(for: album) {
-                    albumChangeRequest.addAssets([placeholder] as NSFastEnumeration)
+                if let placeholder = creationRequest.placeholderForCreatedAsset {
+                    idBox.set(placeholder.localIdentifier)
+                    if let album,
+                       let albumChangeRequest = PHAssetCollectionChangeRequest(for: album) {
+                        albumChangeRequest.addAssets([placeholder] as NSFastEnumeration)
+                    }
                 }
             }
-        }
 
-        let createdLocalID = idBox.get()
-        AppLogger.gallery.info("Saved video asset \(createdLocalID, privacy: .public)")
-        return createdLocalID
+            try? FileManager.default.removeItem(at: payload.fileURL)
+            pendingFailedVideos.removeAll { $0.fileURL == payload.fileURL }
+            let createdLocalID = idBox.get()
+            AppLogger.gallery.info("Saved video asset \(createdLocalID, privacy: .public)")
+            return createdLocalID
+        } catch {
+            if FileManager.default.fileExists(atPath: payload.fileURL.path),
+               !pendingFailedVideos.contains(where: { $0.fileURL == payload.fileURL }) {
+                pendingFailedVideos.append(payload)
+            }
+            throw error
+        }
+    }
+
+    public func pendingFailedVideoCount() -> Int {
+        pendingFailedVideos.removeAll { !FileManager.default.fileExists(atPath: $0.fileURL.path) }
+        return pendingFailedVideos.count
+    }
+
+    @discardableResult
+    public func retryPendingVideoSaves() async -> (saved: Int, remaining: Int) {
+        let queue = pendingFailedVideos
+        var saved = 0
+        for item in queue {
+            if (try? await saveRecordedVideo(item)) != nil {
+                saved += 1
+            }
+        }
+        return (saved, pendingFailedVideos.count)
+    }
+
+    public func discardPendingVideoSaves() {
+        for item in pendingFailedVideos {
+            try? FileManager.default.removeItem(at: item.fileURL)
+        }
+        pendingFailedVideos.removeAll()
     }
 
     /// Fetches the most recent photos and videos from the FinalCam album (falling back to recent library media).
@@ -150,12 +183,10 @@ public actor PhotoLibraryService {
             PHAssetMediaType.video.rawValue
         )
 
-        let result: PHFetchResult<PHAsset>
-        if let album = findFinalCamAlbum() {
-            result = PHAsset.fetchAssets(in: album, options: fetchOptions)
-        } else {
-            result = PHAsset.fetchAssets(with: fetchOptions)
+        guard let album = findFinalCamAlbum() else {
+            return []
         }
+        let result = PHAsset.fetchAssets(in: album, options: fetchOptions)
 
         var items: [GalleryAssetItem] = []
         items.reserveCapacity(result.count)
@@ -192,6 +223,23 @@ public actor PhotoLibraryService {
                 options: options
             ) { image, _ in
                 guardBox.resume(returning: image)
+            }
+        }
+    }
+
+    /// Loads an `AVPlayerItem` for in-gallery video playback.
+    public func loadVideoPlayerItem(for localIdentifier: String) async -> AVPlayerItem? {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let asset = assets.firstObject, asset.mediaType == .video else { return nil }
+
+        let options = PHVideoRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+
+        return await withCheckedContinuation { continuation in
+            let guardBox = OnceContinuationBox<AVPlayerItem?>(continuation: continuation)
+            PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
+                guardBox.resume(returning: item)
             }
         }
     }

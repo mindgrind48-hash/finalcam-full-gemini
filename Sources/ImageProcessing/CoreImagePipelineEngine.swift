@@ -41,6 +41,9 @@ public actor ImageProcessingActor {
         }
 
         let extent = sourceImage.extent
+        let longestEdge = max(extent.width, extent.height)
+        // Scale spatial filter radii proportionally to image size so 1400 px preview matches 12-48 MP export.
+        let resolutionScale = Float(min(max(longestEdge / 2048.0, 0.25), 4.0))
         var image = sourceImage
 
         // 1. Exposure adjustment
@@ -98,13 +101,26 @@ public actor ImageProcessingActor {
             if let out = nr.outputImage { image = out }
         }
 
-        // 6. Texture-Protected Skin Smoothing (low-frequency softening while preserving pores/hair)
-        if recipe.skinSmoothing >= 0.001 {
-            let effectiveBlend = recipe.skinSmoothing * (1.0 - recipe.textureProtection * 0.72)
+        // 6. Texture-Protected Skin Smoothing (honors both legacy slider and Pro Lab skinProcessing parameters)
+        let proSkin = recipe.skinProcessing
+        let effectiveSkinStrength: Double = {
+            if let proSkin, proSkin.isEffectivelyActive {
+                return max(recipe.skinSmoothing, proSkin.overallStrength * (0.45 * proSkin.baseSmoothing + 0.55 * proSkin.blemishReduction))
+            }
+            return recipe.skinSmoothing
+        }()
+        let effectiveTextureProtection: Double = {
+            if let proSkin, proSkin.isEffectivelyActive {
+                return min(max(proSkin.poreRetention, 0.0), 1.0)
+            }
+            return recipe.textureProtection
+        }()
+        if effectiveSkinStrength >= 0.001 {
+            let effectiveBlend = effectiveSkinStrength * (1.0 - effectiveTextureProtection * 0.72)
             if effectiveBlend > 0.005 {
                 let blur = CIFilter.gaussianBlur()
                 blur.inputImage = image.clampedToExtent()
-                blur.radius = Float(1.5 + recipe.skinSmoothing * 3.5)
+                blur.radius = Float(1.5 + effectiveSkinStrength * 3.5) * resolutionScale
                 if let softened = blur.outputImage?.cropped(to: extent) {
                     let dissolve = CIFilter.dissolveTransition()
                     dissolve.inputImage = image
@@ -117,11 +133,56 @@ public actor ImageProcessingActor {
             }
         }
 
-        // 7. Restrained Natural Sharpening (small radius to avoid halos)
+        // 6b. Photographic Style (Tone & Color Palette Pad)
+        if let style = recipe.photographicStyle, style.isEffectivelyActive {
+            let controls = CIFilter.colorControls()
+            controls.inputImage = image
+            controls.brightness = Float(style.tone * 0.08 * style.paletteIntensity)
+            controls.contrast = Float(1.0 - style.tone * 0.12 * style.paletteIntensity)
+            controls.saturation = Float(1.0 + style.color * 0.25 * style.paletteIntensity)
+            if let out = controls.outputImage { image = out }
+        }
+
+        // 6c. Depth Refocus / Simulated Aperture Bokeh (focus-point radial or matte-guided blur)
+        if let refocus = recipe.depthRefocus, refocus.isEnabled {
+            let fStop = max(1.4, min(refocus.simulatedApertureFStop, 16.0))
+            let blurStrength = max(0.0, (16.0 - fStop) / 14.6)
+            if blurStrength > 0.02 {
+                let blurRadius = Float(4.0 + blurStrength * 26.0) * resolutionScale
+                let blur = CIFilter.gaussianBlur()
+                blur.inputImage = image.clampedToExtent()
+                blur.radius = blurRadius
+                if let blurred = blur.outputImage?.cropped(to: extent) {
+                    // Build a radial focus mask centered at the user's focus point
+                    let cx = extent.minX + CGFloat(refocus.focusPointX) * extent.width
+                    let cy = extent.minY + CGFloat(1.0 - refocus.focusPointY) * extent.height
+                    let minDim = min(extent.width, extent.height)
+                    let innerR = minDim * CGFloat(max(0.12, Double(refocus.focusTransitionWidth)))
+                    let outerR = minDim * CGFloat(min(0.65, Double(refocus.focusTransitionWidth) + 0.35))
+                    let grad = CIFilter.radialGradient()
+                    grad.center = CGPoint(x: cx, y: cy)
+                    grad.radius0 = Float(innerR)
+                    grad.radius1 = Float(outerR)
+                    grad.color0 = CIColor(red: 1, green: 1, blue: 1, alpha: 1)
+                    grad.color1 = CIColor(red: 0, green: 0, blue: 0, alpha: 1)
+                    if let focusMask = grad.outputImage?.cropped(to: extent) {
+                        let blend = CIFilter.blendWithMask()
+                        blend.inputImage = image
+                        blend.backgroundImage = blurred
+                        blend.maskImage = focusMask
+                        if let out = blend.outputImage?.cropped(to: extent) {
+                            image = out
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Restrained Natural Sharpening (resolution-scaled radius to match preview and export)
         if recipe.sharpening >= 0.001 {
             let sharp = CIFilter.unsharpMask()
             sharp.inputImage = image
-            sharp.radius = 1.2
+            sharp.radius = max(0.5, 1.2 * resolutionScale)
             sharp.intensity = Float(recipe.sharpening * 0.55)
             if let out = sharp.outputImage { image = out }
         }
@@ -133,7 +194,7 @@ public actor ImageProcessingActor {
 
         // 9. Subtle Organic Film Grain
         if recipe.filmGrain >= 0.001 {
-            image = applyOrganicFilmGrain(to: image, extent: extent, amount: recipe.filmGrain)
+            image = applyOrganicFilmGrain(to: image, extent: extent, amount: recipe.filmGrain, resolutionScale: CGFloat(resolutionScale))
         }
 
         // 10. Geometry: Straighten, Perspective Correction & Crop (Phase 20)
@@ -208,9 +269,12 @@ public actor ImageProcessingActor {
         ) ?? rendered
     }
 
-    private func applyOrganicFilmGrain(to image: CIImage, extent: CGRect, amount: Double) -> CIImage {
+    private func applyOrganicFilmGrain(to image: CIImage, extent: CGRect, amount: Double, resolutionScale: CGFloat = 1.0) -> CIImage {
         let noise = CIFilter.randomGenerator()
-        guard let rawNoise = noise.outputImage?.cropped(to: extent) else {
+        let grainScale = max(0.5, resolutionScale)
+        guard let rawNoise = noise.outputImage?
+            .transformed(by: CGAffineTransform(scaleX: grainScale, y: grainScale))
+            .cropped(to: extent) else {
             return image
         }
 

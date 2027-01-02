@@ -7,6 +7,8 @@ public enum CameraError: Error, Sendable, Equatable, LocalizedError {
     case cameraUnavailable
     case configurationFailed(reason: String)
     case captureFailed(reason: String)
+    case videoRecordingFailed(reason: String)
+    case modelError(reason: String)
     case unsupportedFormat(reason: String)
     case thermalThrottled
     case memoryPressureAbort
@@ -23,6 +25,10 @@ public enum CameraError: Error, Sendable, Equatable, LocalizedError {
             return "Camera configuration failed: \(reason)"
         case let .captureFailed(reason):
             return "Photo capture failed: \(reason)"
+        case let .videoRecordingFailed(reason):
+            return "Video recording failed: \(reason)"
+        case let .modelError(reason):
+            return "Model error: \(reason)"
         case let .unsupportedFormat(reason):
             return "Unsupported capture format: \(reason)"
         case .thermalThrottled:

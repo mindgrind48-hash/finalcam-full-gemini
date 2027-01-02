@@ -143,22 +143,35 @@ public struct ModelLabView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.green)
         case .notInstalled:
-            Text("Optional • ~\(model.estimatedSizeMB) MB")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            Button("Download (~\(model.estimatedSizeMB) MB)") {
+                Task { await viewModel.downloadModel(model) }
+            }
+            .font(.caption2.weight(.semibold))
+            .buttonStyle(.bordered)
         case .downloading(let progress):
-            Text("Downloading \(Int(progress * 100))%")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.blue)
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("\(Int(progress * 100))%")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.blue)
+            }
         case .installed:
             Button("Remove", role: .destructive) {
                 Task { await viewModel.removeModel(model) }
             }
             .font(.caption2.weight(.semibold))
         case .failed(let message):
-            Text(message)
-                .font(.caption2)
-                .foregroundStyle(.red)
+            HStack(spacing: 6) {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                Button("Retry") {
+                    Task { await viewModel.downloadModel(model) }
+                }
+                .font(.caption2.weight(.semibold))
+            }
         }
     }
 }

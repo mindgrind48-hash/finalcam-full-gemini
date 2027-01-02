@@ -1,7 +1,9 @@
 @preconcurrency import AVFoundation
 import CameraEngine
 import CoreGraphics
+@preconcurrency import CoreImage
 import Foundation
+@preconcurrency import ImageIO
 import ImageProcessing
 import Observation
 import SharedCore
@@ -17,6 +19,8 @@ public final class CameraViewModel {
     public let hdrNightFusionActor: HDRNightFusionActor
     public let portraitBokehActor: PortraitBokehActor
     public let longExposureEngine: HandheldLongExposureEngine
+    public let vaultStore: CaptureFirstVaultStore = CaptureFirstVaultStore()
+    public let computationalOrchestrator: ComputationalCaptureOrchestrator = ComputationalCaptureOrchestrator()
 
     public private(set) var sessionState: CameraSessionState = .idle
     public private(set) var activePosition: CameraPosition = .back
@@ -85,6 +89,12 @@ public final class CameraViewModel {
     private var recordingTimerTask: Task<Void, Never>?
     private var telemetryTask: Task<Void, Never>?
     private var priorityMeteringTask: Task<Void, Never>?
+    private var sessionEventTask: Task<Void, Never>?
+    private var errorDismissTask: Task<Void, Never>?
+    private var exposureSliderRevision: UInt64 = 0
+    private var exposureSliderTask: Task<Void, Never>?
+    private var wbSliderRevision: UInt64 = 0
+    private var wbSliderTask: Task<Void, Never>?
 
     public var captureSession: AVCaptureSession {
         sessionActor.session
@@ -291,11 +301,12 @@ public final class CameraViewModel {
                 flashPreference = .off
             }
             motionMeter.start()
+            await startSessionEventListener()
             await startViewfinderTelemetryLoop()
             await refreshLatestThumbnail()
         } catch {
             sessionState = .failed(message: error.localizedDescription)
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -304,8 +315,13 @@ public final class CameraViewModel {
         reticleHideTask?.cancel()
         reticleHideTask = nil
         stopRecordingTimer()
+        stopSessionEventListener()
         stopViewfinderTelemetryLoop()
         stopPriorityMeteringLoop()
+        exposureSliderTask?.cancel()
+        exposureSliderTask = nil
+        wbSliderTask?.cancel()
+        wbSliderTask = nil
         motionMeter.stop()
         if isRecordingVideo {
             _ = try? await sessionActor.stopVideoRecording()
@@ -331,7 +347,7 @@ public final class CameraViewModel {
                 computationalMode = .standard
             }
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -368,8 +384,22 @@ public final class CameraViewModel {
             errorBanner = "Multi-frame HDR/Night is unavailable while RAW or ProRAW is active."
             return
         }
-        errorBanner = nil
+        showBanner(nil)
         computationalMode = computationalMode.next()
+        if computationalMode != .standard {
+            var notices: [String] = []
+            if flashPreference != .off {
+                flashPreference = .off
+                notices.append("Flash turned off")
+            }
+            if isPortraitModeEnabled {
+                isPortraitModeEnabled = false
+                notices.append("Portrait turned off")
+            }
+            if !notices.isEmpty {
+                showBanner("\(notices.joined(separator: " & ")) for \(computationalMode.displayLabel) capture.")
+            }
+        }
     }
 
     // MARK: - Non-Destructive Look Preset (Batch 6.1)
@@ -396,7 +426,7 @@ public final class CameraViewModel {
             capabilities = try await sessionActor.setCaptureMode(mode)
             captureMode = mode
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -412,7 +442,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.updateVideoSettings(resolution: next)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -428,7 +458,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.updateVideoSettings(frameRate: next)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -444,7 +474,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.updateVideoSettings(codec: next)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -460,16 +490,17 @@ public final class CameraViewModel {
                 _ = try await libraryService.saveRecordedVideo(payload)
                 await refreshLatestThumbnail()
             } catch {
-                errorBanner = error.localizedDescription
+                showBanner(error.localizedDescription)
             }
         } else {
             do {
                 try await sessionActor.startVideoRecording()
+                // Timer starts only when AVFoundation confirms `didStartRecordingTo` via sessionEventTask.
                 isRecordingVideo = true
-                startRecordingTimer()
             } catch {
                 isRecordingVideo = false
-                errorBanner = error.localizedDescription
+                stopRecordingTimer()
+                showBanner("Video recording failed: \(error.localizedDescription)")
             }
         }
     }
@@ -510,7 +541,7 @@ public final class CameraViewModel {
                 flashPreference = .off
             }
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -531,7 +562,7 @@ public final class CameraViewModel {
                 flashPreference = .off
             }
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -543,7 +574,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.setCenterStageEnabled(!isCenterStageEnabled)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -590,7 +621,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.applyZoomPreset(preset, smooth: true)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -614,7 +645,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.setZoomFactor(target)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -633,19 +664,20 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.setZoomFactor(target)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
     public func focusAt(normalizedPoint: NormalizedPoint, screenPoint: CGPoint, lock: Bool) async {
         guard !isSwitchingCamera else { return }
-        errorBanner = nil
-        showFocusReticle(at: screenPoint, locked: lock)
+        showBanner(nil)
 
         do {
             capabilities = try await sessionActor.focus(atNormalizedPoint: normalizedPoint, lock: lock)
+            showFocusReticle(at: screenPoint, locked: lock)
         } catch {
-            errorBanner = error.localizedDescription
+            clearFocusReticle()
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -657,7 +689,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.setManualFocus(lensPosition: lensPosition)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -669,7 +701,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.resetAutoFocus()
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -681,7 +713,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.setExposureBias(ev)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -709,12 +741,23 @@ public final class CameraViewModel {
 
     public func setCustomExposure(iso: Float, durationSeconds: Double) async {
         guard !isSwitchingCamera else { return }
-        errorBanner = nil
-        do {
-            capabilities = try await sessionActor.setCustomExposure(iso: iso, durationSeconds: durationSeconds)
-        } catch {
-            errorBanner = error.localizedDescription
+        showBanner(nil)
+        exposureSliderRevision &+= 1
+        let revision = exposureSliderRevision
+        exposureSliderTask?.cancel()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let updated = try await self.sessionActor.setCustomExposure(iso: iso, durationSeconds: durationSeconds)
+                guard !Task.isCancelled, revision == self.exposureSliderRevision else { return }
+                self.capabilities = updated
+            } catch {
+                guard !Task.isCancelled, revision == self.exposureSliderRevision else { return }
+                self.showBanner(error.localizedDescription)
+            }
         }
+        exposureSliderTask = task
+        await task.value
     }
 
     public func resetAutoExposure() async {
@@ -724,7 +767,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.resetAutoExposure()
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -738,7 +781,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.setTorch(enabled: enabled, level: torchLevel)
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -759,7 +802,7 @@ public final class CameraViewModel {
             }
         } catch {
             stopPriorityMeteringLoop()
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -867,7 +910,7 @@ public final class CameraViewModel {
                 errorBanner = "Portrait 8× (200mm): AI Depth fallback active for background separation."
             }
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -883,7 +926,7 @@ public final class CameraViewModel {
                 aspectRatio = .square
             }
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -934,12 +977,23 @@ public final class CameraViewModel {
 
     public func setWhiteBalance(temperatureKelvin: Float, tint: Float) async {
         guard !isSwitchingCamera else { return }
-        errorBanner = nil
-        do {
-            capabilities = try await sessionActor.setWhiteBalance(temperatureKelvin: temperatureKelvin, tint: tint)
-        } catch {
-            errorBanner = error.localizedDescription
+        showBanner(nil)
+        wbSliderRevision &+= 1
+        let revision = wbSliderRevision
+        wbSliderTask?.cancel()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let updated = try await self.sessionActor.setWhiteBalance(temperatureKelvin: temperatureKelvin, tint: tint)
+                guard !Task.isCancelled, revision == self.wbSliderRevision else { return }
+                self.capabilities = updated
+            } catch {
+                guard !Task.isCancelled, revision == self.wbSliderRevision else { return }
+                self.showBanner(error.localizedDescription)
+            }
         }
+        wbSliderTask = task
+        await task.value
     }
 
     public func resetAutoWhiteBalance() async {
@@ -948,7 +1002,7 @@ public final class CameraViewModel {
         do {
             capabilities = try await sessionActor.resetAutoWhiteBalance()
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -1011,7 +1065,7 @@ public final class CameraViewModel {
                 _ = try await libraryService.saveCapturedPhoto(payload)
                 await refreshLatestThumbnail()
             } catch {
-                errorBanner = error.localizedDescription
+                showBanner(error.localizedDescription)
             }
             return
         }
@@ -1042,13 +1096,11 @@ public final class CameraViewModel {
                     result.inputFrameCount,
                     result.measuredProcessingMilliseconds
                 )
-                if let preview = UIImage(data: result.jpegData) {
-                    latestThumbnail = preview
-                }
+                latestThumbnail = Self.makeDownsampledThumbnail(from: result.jpegData)
                 _ = try await libraryService.saveCapturedPhoto(mergedPayload)
                 await refreshLatestThumbnail()
             } catch {
-                errorBanner = error.localizedDescription
+                showBanner(error.localizedDescription)
             }
             return
         }
@@ -1063,9 +1115,15 @@ public final class CameraViewModel {
                 )
                 let bracketResult = try await sessionActor.capturePhotoBracket(plan: plan, flashMode: activeFlash)
                 let framesData = bracketResult.frames.map(\.payload.data)
-                if let fused = await hdrNightFusionActor.fuse(frames: framesData, mode: .hdrBracket) {
+                if let fused = await hdrNightFusionActor.fuseHDR(framesData: framesData) {
+                    let finalBytes = await finalizeRenderedPhoto(fused.jpegData)
+                    await persistSourceFramesToVault(
+                        frames: bracketResult.frames.map(\.payload),
+                        mergedData: finalBytes,
+                        route: .twoStageAuraHDR5Frame
+                    )
                     let fusedPayload = CapturedPhotoPayload(
-                        data: fused.jpegData,
+                        data: finalBytes,
                         fileExtension: "jpg",
                         isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
                         capturedAt: Date(),
@@ -1079,9 +1137,7 @@ public final class CameraViewModel {
                         bracketResult.chunkCount,
                         fused.measuredProcessingMilliseconds
                     )
-                    if let preview = UIImage(data: fused.jpegData) {
-                        latestThumbnail = preview
-                    }
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: finalBytes)
                     _ = try await libraryService.saveCapturedPhoto(fusedPayload)
                     await refreshLatestThumbnail()
                 } else if let ref = bracketResult.pinnedReferenceFrame {
@@ -1089,7 +1145,7 @@ public final class CameraViewModel {
                     await refreshLatestThumbnail()
                 }
             } catch {
-                errorBanner = error.localizedDescription
+                showBanner(error.localizedDescription)
             }
             return
         }
@@ -1100,7 +1156,7 @@ public final class CameraViewModel {
             thermalState: ProcessInfo.processInfo.thermalState
         )
         if let notice = bracketPlan.mutualExclusionNotice {
-            errorBanner = notice
+            showBanner(notice)
         }
 
         do {
@@ -1108,9 +1164,39 @@ public final class CameraViewModel {
                 let payload = try await sessionActor.capturePhoto(flashMode: activeFlash)
                 lastVerifiedCaptureFormat = payload.verifiedFormat
                 lastFusionSummary = nil
-                // Always save the original untouched capture bytes first.
-                _ = try await libraryService.saveCapturedPhoto(payload)
                 if isPortraitModeEnabled,
+                   !payload.verifiedFormat.isRawContainer,
+                   ProcessInfo.processInfo.thermalState != .critical,
+                   let depthMap = payload.depthPayload?.depthMap,
+                   let opticalOutput = await computationalOrchestrator.applyDepthOpticalBokeh(
+                       jpegData: payload.data,
+                       depthValues: depthMap.values,
+                       depthWidth: depthMap.width,
+                       depthHeight: depthMap.height,
+                       matteBytes: payload.depthPayload?.portraitEffectsMatte?.alphaBytes,
+                       refocus: DepthRefocusEditParameters(
+                           isEnabled: true,
+                           simulatedApertureFStop: portraitConfig.simulatedApertureFNumber
+                       )
+                   ) {
+                    let styledPortrait = await finalizeRenderedPhoto(opticalOutput.imageData)
+                    lastFusionSummary = String(
+                        format: "%@ • %.0f ms",
+                        opticalOutput.engineSummary,
+                        opticalOutput.measuredMilliseconds
+                    )
+                    let portraitPayload = CapturedPhotoPayload(
+                        data: styledPortrait,
+                        fileExtension: "jpg",
+                        isMirrored: payload.isMirrored,
+                        capturedAt: Date(),
+                        verifiedFormat: .jpeg,
+                        isRawPhoto: false,
+                        depthPayload: payload.depthPayload
+                    )
+                    _ = try await libraryService.saveCapturedPhoto(portraitPayload)
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: styledPortrait)
+                } else if isPortraitModeEnabled,
                    !payload.verifiedFormat.isRawContainer,
                    ProcessInfo.processInfo.thermalState != .critical,
                    let portraitOutput = await portraitBokehActor.renderPortrait(
@@ -1118,8 +1204,10 @@ public final class CameraViewModel {
                        config: portraitConfig
                    ),
                    portraitOutput.didDetectForegroundSubject {
+                    // Apply active look preset + aspect crop to Portrait output
+                    let styledPortrait = await finalizeRenderedPhoto(portraitOutput.jpegData)
                     let portraitPayload = CapturedPhotoPayload(
-                        data: portraitOutput.jpegData,
+                        data: styledPortrait,
                         fileExtension: "jpg",
                         isMirrored: payload.isMirrored,
                         capturedAt: Date(),
@@ -1127,49 +1215,127 @@ public final class CameraViewModel {
                         isRawPhoto: false
                     )
                     _ = try await libraryService.saveCapturedPhoto(portraitPayload)
-                    if let portraitThumb = UIImage(data: portraitOutput.jpegData) {
-                        latestThumbnail = portraitThumb
-                    }
-                } else if activeLookPreset != .natural,
-                   !payload.verifiedFormat.isRawContainer,
-                   ProcessInfo.processInfo.thermalState != .critical,
-                   let styledCG = await imageProcessor.renderCGImage(
-                       from: payload.data,
-                       recipe: activeLookPreset.recipe,
-                       maxDimension: 320
-                   ) {
-                    latestThumbnail = UIImage(cgImage: styledCG)
-                } else if let previewImage = UIImage(data: payload.data) {
-                    latestThumbnail = previewImage
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: styledPortrait)
+                } else if !payload.verifiedFormat.isRawContainer,
+                          (activeLookPreset != .natural || aspectRatio != .fourByThree),
+                          ProcessInfo.processInfo.thermalState != .critical {
+                    let styledBytes = await finalizeRenderedPhoto(payload.data)
+                    let styledPayload = CapturedPhotoPayload(
+                        data: styledBytes,
+                        fileExtension: "jpg",
+                        isMirrored: payload.isMirrored,
+                        capturedAt: Date(),
+                        verifiedFormat: .jpeg,
+                        isRawPhoto: false
+                    )
+                    _ = try await libraryService.saveCapturedPhoto(styledPayload)
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: styledBytes)
+                } else {
+                    _ = try await libraryService.saveCapturedPhoto(payload)
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: payload.data)
                 }
                 await refreshLatestThumbnail()
             } else {
-                let previousEV = exposureCapabilities.currentEV
+                if activeFlash != .off {
+                    flashPreference = .off
+                    showBanner("Flash disabled during \(bracketPlan.mode.displayLabel) multi-frame capture.")
+                }
+                let expBefore = exposureCapabilities
+                let wasManualExposure = (expBefore.exposureMode == .lockedManual)
+                let previousEV = expBefore.currentEV
                 var burstPayloads: [CapturedPhotoPayload] = []
                 burstPayloads.reserveCapacity(bracketPlan.frameCount)
 
                 do {
                     for evOffset in bracketPlan.exposureBiasOffsetsEV {
                         if bracketPlan.mode == .autoHDR {
-                            _ = try? await sessionActor.setExposureBias(previousEV + evOffset)
+                            if wasManualExposure {
+                                let scaledDuration = ExposureController.clampedDuration(
+                                    expBefore.currentDurationSeconds * pow(2.0, Double(evOffset)),
+                                    minSeconds: expBefore.minDurationSeconds,
+                                    maxSeconds: expBefore.maxDurationSeconds
+                                )
+                                _ = try? await sessionActor.setCustomExposure(
+                                    iso: expBefore.currentISO,
+                                    durationSeconds: scaledDuration
+                                )
+                            } else {
+                                _ = try? await sessionActor.setExposureBias(previousEV + evOffset)
+                            }
                         }
                         let frame = try await sessionActor.capturePhoto(flashMode: .off)
                         burstPayloads.append(frame)
                     }
                 } catch {
-                    if bracketPlan.mode == .autoHDR,
-                       let restored = try? await sessionActor.setExposureBias(previousEV) {
-                        capabilities = restored
+                    if bracketPlan.mode == .autoHDR {
+                        if wasManualExposure {
+                            if let restored = try? await sessionActor.setCustomExposure(
+                                iso: expBefore.currentISO,
+                                durationSeconds: expBefore.currentDurationSeconds
+                            ) {
+                                capabilities = restored
+                            }
+                        } else if let restored = try? await sessionActor.setExposureBias(previousEV) {
+                            capabilities = restored
+                        }
                     }
                     throw error
                 }
 
-                if bracketPlan.mode == .autoHDR,
-                   let restored = try? await sessionActor.setExposureBias(previousEV) {
-                    capabilities = restored
+                if bracketPlan.mode == .autoHDR {
+                    if wasManualExposure {
+                        if let restored = try? await sessionActor.setCustomExposure(
+                            iso: expBefore.currentISO,
+                            durationSeconds: expBefore.currentDurationSeconds
+                        ) {
+                            capabilities = restored
+                        }
+                    } else if let restored = try? await sessionActor.setExposureBias(previousEV) {
+                        capabilities = restored
+                    }
                 }
 
                 let burstFrames = burstPayloads.map(\.data)
+                var orchestratedOutput: OrchestratedCaptureOutput?
+                if bracketPlan.mode == .autoHDR {
+                    orchestratedOutput = await computationalOrchestrator.fuseHDRWithToneMapAndGainMap(
+                        framesData: burstFrames,
+                        evOffsets: bracketPlan.exposureBiasOffsetsEV
+                    )
+                } else {
+                    orchestratedOutput = await computationalOrchestrator.superResolveNightBurst(
+                        framesData: burstFrames,
+                        scaleFactor: 1.0
+                    )
+                }
+
+                if let orchestrated = orchestratedOutput {
+                    let finalBytes = await finalizeRenderedPhoto(orchestrated.imageData)
+                    await persistSourceFramesToVault(
+                        frames: burstPayloads,
+                        mergedData: finalBytes,
+                        route: bracketPlan.mode == .autoHDR ? .twoStageAuraHDR5Frame : .nightMultiFrameBurst
+                    )
+                    let fusedPayload = CapturedPhotoPayload(
+                        data: finalBytes,
+                        fileExtension: orchestrated.fileExtension,
+                        isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
+                        capturedAt: Date(),
+                        verifiedFormat: orchestrated.fileExtension == "heic" ? .heif : .jpeg,
+                        isRawPhoto: false
+                    )
+                    lastVerifiedCaptureFormat = fusedPayload.verifiedFormat
+                    lastFusionSummary = String(
+                        format: "%@ • %.0f ms",
+                        orchestrated.engineSummary,
+                        orchestrated.measuredMilliseconds
+                    )
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: finalBytes)
+                    _ = try await libraryService.saveCapturedPhoto(fusedPayload)
+                    await refreshLatestThumbnail()
+                    return
+                }
+
                 let fusionOutput: MultiFrameFusionOutput?
                 if bracketPlan.mode == .autoHDR {
                     fusionOutput = await hdrNightFusionActor.fuseHDR(
@@ -1184,8 +1350,14 @@ public final class CameraViewModel {
                 }
 
                 if let result = fusionOutput {
+                    let finalBytes = await finalizeRenderedPhoto(result.jpegData)
+                    await persistSourceFramesToVault(
+                        frames: burstPayloads,
+                        mergedData: finalBytes,
+                        route: bracketPlan.mode == .autoHDR ? .twoStageAuraHDR5Frame : .nightMultiFrameBurst
+                    )
                     let fusedPayload = CapturedPhotoPayload(
-                        data: result.jpegData,
+                        data: finalBytes,
                         fileExtension: "jpg",
                         isMirrored: isFrontCameraActive && isMirrorFrontPhotosEnabled,
                         capturedAt: Date(),
@@ -1200,9 +1372,7 @@ public final class CameraViewModel {
                         result.inputFrameCount,
                         result.measuredProcessingMilliseconds
                     )
-                    if let preview = UIImage(data: result.jpegData) {
-                        latestThumbnail = preview
-                    }
+                    latestThumbnail = Self.makeDownsampledThumbnail(from: finalBytes)
                     _ = try await libraryService.saveCapturedPhoto(fusedPayload)
                     await refreshLatestThumbnail()
                 } else if let fallbackPayload = burstPayloads.first {
@@ -1212,7 +1382,7 @@ public final class CameraViewModel {
                 }
             }
         } catch {
-            errorBanner = error.localizedDescription
+            showBanner(error.localizedDescription)
         }
     }
 
@@ -1250,5 +1420,154 @@ public final class CameraViewModel {
             try? await Task.sleep(for: .milliseconds(90))
             self?.showShutterFlash = false
         }
+    }
+
+    // MARK: - Phase 2 Helpers: Auto-Dismiss Banner, Session Events, Aspect Crop, Vault & Downsampled Thumbnails
+
+    private func showBanner(_ message: String?, autoDismissSeconds: Double = 4.5) {
+        errorDismissTask?.cancel()
+        errorDismissTask = nil
+        errorBanner = message
+        guard let message, !message.isEmpty else { return }
+        errorDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(autoDismissSeconds))
+            guard !Task.isCancelled, let self, self.errorBanner == message else { return }
+            self.errorBanner = nil
+        }
+    }
+
+    private func startSessionEventListener() async {
+        stopSessionEventListener()
+        let stream = await sessionActor.makeSessionEventStream()
+        sessionEventTask = Task { @MainActor [weak self] in
+            for await event in stream {
+                guard !Task.isCancelled, let self else { break }
+                switch event {
+                case .runtimeError(let message):
+                    self.sessionState = .failed(message: message)
+                    self.showBanner(message)
+                case .interrupted(let reason):
+                    self.sessionState = .failed(message: reason)
+                    self.showBanner(reason)
+                case .interruptionEnded:
+                    let name = self.activeLensLabel
+                    self.sessionState = .running(position: self.activePosition, deviceName: name)
+                    self.showBanner(nil)
+                case .recordingStarted:
+                    self.isRecordingVideo = true
+                    self.startRecordingTimer()
+                case .recordingUnexpectedlyStopped(let payload, let errorMessage):
+                    self.isRecordingVideo = false
+                    self.stopRecordingTimer()
+                    if let payload {
+                        do {
+                            _ = try await self.libraryService.saveRecordedVideo(payload)
+                            await self.refreshLatestThumbnail()
+                            self.showBanner(errorMessage ?? "Recording stopped automatically; clip saved.")
+                        } catch {
+                            self.showBanner("Video save failed: \(error.localizedDescription)")
+                        }
+                    } else if let errorMessage {
+                        self.showBanner("Recording stopped: \(errorMessage)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopSessionEventListener() {
+        sessionEventTask?.cancel()
+        sessionEventTask = nil
+    }
+
+    /// Applies the active non-destructive look preset and matches the on-screen 16:9 or 1:1 crop.
+    private func finalizeRenderedPhoto(_ jpegData: Data) async -> Data {
+        var working = jpegData
+        if activeLookPreset != .natural,
+           let styled = await imageProcessor.renderJPEGData(
+               from: working,
+               recipe: activeLookPreset.recipe,
+               compressionQuality: 0.92
+           ) {
+            working = styled
+        }
+        if aspectRatio != .fourByThree,
+           let cropped = Self.cropJPEGData(working, to: aspectRatio) {
+            working = cropped
+        }
+        return working
+    }
+
+    private func persistSourceFramesToVault(
+        frames: [CapturedPhotoPayload],
+        mergedData: Data,
+        route: SceneProcessingRoute
+    ) async {
+        do {
+            let bundle = try await vaultStore.createBundle(route: route)
+            for (idx, frame) in frames.enumerated() {
+                let ext = frame.fileExtension.isEmpty ? "heic" : frame.fileExtension
+                _ = try? await vaultStore.storeAsset(
+                    bundleID: bundle.id,
+                    role: .burstFrame,
+                    filename: "source_\(idx).\(ext)",
+                    data: frame.data
+                )
+            }
+            _ = try? await vaultStore.storeAsset(
+                bundleID: bundle.id,
+                role: .mergedOutput,
+                filename: "merged_output.jpg",
+                data: mergedData
+            )
+            _ = try? await vaultStore.updateStatus(bundleID: bundle.id, status: .mergedReady, errorMessage: nil)
+        } catch {
+            AppLogger.camera.warning("Unable to persist multi-frame source frames to vault: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Downsamples image bytes directly via ImageIO without decoding the full 12–48 MP bitmap into RAM.
+    public static func makeDownsampledThumbnail(from data: Data, maxPixelSize: CGFloat = 160) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(32, Int(maxPixelSize))
+        ]
+        guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgThumb)
+    }
+
+    /// Center-crops oriented JPEG bytes to match `CropAspectRatio` (16:9 or 1:1) while preserving EXIF metadata.
+    public static func cropJPEGData(_ data: Data, to ratio: CropAspectRatio) -> Data? {
+        guard ratio != .fourByThree else { return data }
+        guard let ciImage = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
+            return nil
+        }
+        let cropBox = ratio.cropRect(forImageSize: ciImage.extent.size)
+        let translated = CGRect(
+            x: ciImage.extent.minX + cropBox.origin.x,
+            y: ciImage.extent.minY + cropBox.origin.y,
+            width: cropBox.width,
+            height: cropBox.height
+        )
+        let cropped = ciImage.cropped(to: translated)
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        let ctx = CIContext(options: [.workingColorSpace: p3, .outputColorSpace: p3, .cacheIntermediates: false])
+        guard let jpeg = ctx.jpegRepresentation(
+            of: cropped,
+            colorSpace: p3,
+            options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]
+        ) else {
+            return nil
+        }
+        let meta = MetadataPreservationManager.extractMetadata(from: data)
+        if meta.isEmpty { return jpeg }
+        return MetadataPreservationManager.embedMetadata(into: jpeg, sourceMetadata: meta, stripGPS: false) ?? jpeg
     }
 }

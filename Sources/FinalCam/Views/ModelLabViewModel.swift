@@ -44,6 +44,25 @@ public final class ModelLabViewModel {
         latestComparison = await comparisonRunner.lastSessionResult
     }
 
+    public func downloadModel(_ model: ModelDescriptor) async {
+        guard model.requiresDownload else { return }
+        installStates[model.id] = .downloading(progress: 0.05)
+        statusMessage = "Downloading \(model.displayName)..."
+        do {
+            let finalState = try await downloadManager.downloadAndInstall(model) { [weak self] progress in
+                Task { @MainActor in
+                    self?.installStates[model.id] = .downloading(progress: progress)
+                }
+            }
+            installStates[model.id] = finalState
+            await refresh()
+            statusMessage = "Installed and verified \(model.displayName)."
+        } catch {
+            await refresh()
+            statusMessage = error.localizedDescription
+        }
+    }
+
     public func removeModel(_ model: ModelDescriptor) async {
         do {
             try await downloadManager.deleteModel(model)

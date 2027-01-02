@@ -49,11 +49,11 @@ public actor SequentialModelRunner {
         work: @Sendable () async throws -> T
     ) async throws -> (result: T, telemetry: ModelRunTelemetry) {
         guard activeModelID == nil else {
-            throw CameraError.captureFailed(reason: "Another Model Lab model is currently running; sequential execution enforced.")
+            throw CameraError.modelError(reason: "Another Model Lab model is currently running; sequential execution enforced.")
         }
 
         guard thermalState != .critical else {
-            throw CameraError.captureFailed(reason: "Device thermal state is critical; skipping AI model inference.")
+            throw CameraError.modelError(reason: "Device thermal state is critical; skipping AI model inference.")
         }
 
         activeModelID = model.id

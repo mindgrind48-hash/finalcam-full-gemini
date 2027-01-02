@@ -46,12 +46,14 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unch
             fallback: requestedFormat
         )
 
+        let extractedDepth = DepthCaptureExtractor().extract(from: photo)
         let payload = CapturedPhotoPayload(
             data: data,
             fileExtension: verified.fileExtension,
             isMirrored: isMirrored,
             verifiedFormat: verified,
-            isRawPhoto: verified.isRawContainer
+            isRawPhoto: verified.isRawContainer,
+            depthPayload: extractedDepth.isEmpty ? nil : extractedDepth
         )
         resume(with: .success(payload))
     }

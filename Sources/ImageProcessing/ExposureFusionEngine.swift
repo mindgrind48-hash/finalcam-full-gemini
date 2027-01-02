@@ -65,30 +65,26 @@ public actor HDRNightFusionActor {
             alignedCount += 1
 
             if index < baseIndex {
-                // Underexposed bracket frame: pull down clipped highlights naturally.
-                let darken = CIFilter.darkenBlendMode()
-                darken.inputImage = aligned
-                darken.backgroundImage = fused
-                if let highlightProtected = darken.outputImage?.cropped(to: extent) {
-                    let dissolve = CIFilter.dissolveTransition()
-                    dissolve.inputImage = fused
-                    dissolve.targetImage = highlightProtected
-                    dissolve.time = 0.35
-                    if let blended = dissolve.outputImage?.cropped(to: extent) {
+                // Underexposed bracket frame: blend ONLY into bright highlights via luminance mask,
+                // keeping midtones and shadows anchored to the 0 EV base frame.
+                if let highlightMask = Self.makeLuminanceZoneMask(from: baseFrame, forHighlights: true, extent: extent) {
+                    let blend = CIFilter.blendWithMask()
+                    blend.inputImage = aligned
+                    blend.backgroundImage = fused
+                    blend.maskImage = highlightMask
+                    if let blended = blend.outputImage?.cropped(to: extent) {
                         fused = blended
                     }
                 }
             } else {
-                // Overexposed bracket frame: gently lift deep shadows without washing out midtones.
-                let screen = CIFilter.screenBlendMode()
-                screen.inputImage = aligned
-                screen.backgroundImage = fused
-                if let shadowLifted = screen.outputImage?.cropped(to: extent) {
-                    let dissolve = CIFilter.dissolveTransition()
-                    dissolve.inputImage = fused
-                    dissolve.targetImage = shadowLifted
-                    dissolve.time = 0.25
-                    if let blended = dissolve.outputImage?.cropped(to: extent) {
+                // Overexposed bracket frame: blend ONLY into deep shadows via inverted luminance mask,
+                // keeping midtones and highlights untouched.
+                if let shadowMask = Self.makeLuminanceZoneMask(from: baseFrame, forHighlights: false, extent: extent) {
+                    let blend = CIFilter.blendWithMask()
+                    blend.inputImage = aligned
+                    blend.backgroundImage = fused
+                    blend.maskImage = shadowMask
+                    if let blended = blend.outputImage?.cropped(to: extent) {
                         fused = blended
                     }
                 }
@@ -199,5 +195,44 @@ public actor HDRNightFusionActor {
             ghostRejectedCount: rejectedCount,
             measuredProcessingMilliseconds: elapsedMs
         )
+    }
+
+    /// Builds a smooth, feather-blurred luminance mask isolating either bright highlights (`> 0.65`)
+    /// or deep shadows (`< 0.35`) so midtones remain completely unshifted during HDR fusion.
+    private static func makeLuminanceZoneMask(
+        from baseFrame: CIImage,
+        forHighlights: Bool,
+        extent: CGRect
+    ) -> CIImage? {
+        let lumaMatrix = CIFilter.colorMatrix()
+        lumaMatrix.inputImage = baseFrame
+        let lumaVec = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0.0)
+        lumaMatrix.rVector = lumaVec
+        lumaMatrix.gVector = lumaVec
+        lumaMatrix.bVector = lumaVec
+        lumaMatrix.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        guard let lumaImage = lumaMatrix.outputImage else { return nil }
+
+        let curve = CIFilter.toneCurve()
+        curve.inputImage = lumaImage
+        if forHighlights {
+            curve.point0 = CGPoint(x: 0.0, y: 0.0)
+            curve.point1 = CGPoint(x: 0.55, y: 0.0)
+            curve.point2 = CGPoint(x: 0.72, y: 0.18)
+            curve.point3 = CGPoint(x: 0.88, y: 0.72)
+            curve.point4 = CGPoint(x: 1.0, y: 1.0)
+        } else {
+            curve.point0 = CGPoint(x: 0.0, y: 0.82)
+            curve.point1 = CGPoint(x: 0.15, y: 0.50)
+            curve.point2 = CGPoint(x: 0.30, y: 0.12)
+            curve.point3 = CGPoint(x: 0.45, y: 0.0)
+            curve.point4 = CGPoint(x: 1.0, y: 0.0)
+        }
+        guard let shaped = curve.outputImage else { return nil }
+
+        let blur = CIFilter.gaussianBlur()
+        blur.inputImage = shaped.clampedToExtent()
+        blur.radius = 6.0
+        return blur.outputImage?.cropped(to: extent)
     }
 }

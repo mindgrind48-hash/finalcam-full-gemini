@@ -33,6 +33,7 @@ public struct CapturedPhotoPayload: Sendable {
     public let capturedAt: Date
     public let verifiedFormat: PhotoFormatOption
     public let isRawPhoto: Bool
+    public let depthPayload: CapturedDepthPayload?
 
     public init(
         data: Data,
@@ -40,7 +41,8 @@ public struct CapturedPhotoPayload: Sendable {
         isMirrored: Bool,
         capturedAt: Date = Date(),
         verifiedFormat: PhotoFormatOption = .heif,
-        isRawPhoto: Bool = false
+        isRawPhoto: Bool = false,
+        depthPayload: CapturedDepthPayload? = nil
     ) {
         self.data = data
         self.fileExtension = fileExtension
@@ -48,5 +50,6 @@ public struct CapturedPhotoPayload: Sendable {
         self.capturedAt = capturedAt
         self.verifiedFormat = verifiedFormat
         self.isRawPhoto = isRawPhoto
+        self.depthPayload = depthPayload
     }
 }

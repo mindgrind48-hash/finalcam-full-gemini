@@ -16,6 +16,7 @@ public struct PhotoEditorView: View {
 
     private let imageProcessor = ImageProcessingActor()
     private let recipeStore = EditRecipeStore()
+    private let orchestrator = ComputationalCaptureOrchestrator()
 
     @State private var originalData: Data?
     @State private var originalPreview: UIImage?
@@ -261,6 +262,9 @@ public struct PhotoEditorView: View {
                         recipe: $workingRecipe,
                         isShowingOriginal: $isShowingOriginal
                     )
+                    .onChange(of: workingRecipe) { _, _ in
+                        schedulePreviewRender()
+                    }
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
@@ -451,7 +455,7 @@ public struct PhotoEditorView: View {
 
         do {
             try await recipeStore.saveRecipe(workingRecipe, for: asset.id)
-            guard let jpegData = await imageProcessor.renderJPEGData(
+            guard var jpegData = await imageProcessor.renderJPEGData(
                 from: originalData,
                 recipe: workingRecipe,
                 compressionQuality: 0.94,
@@ -461,6 +465,10 @@ public struct PhotoEditorView: View {
             ) else {
                 statusBanner = "Could not render edited JPEG."
                 return
+            }
+            if let skinParams = workingRecipe.skinProcessing, skinParams.isEffectivelyActive,
+               let skinProcessed = await orchestrator.applyProSkinProcessing(jpegData: jpegData, parameters: skinParams) {
+                jpegData = skinProcessed
             }
             _ = try await libraryService.saveEditedCopy(jpegData: jpegData, sourceIdentifier: asset.id)
             statusBanner = "Saved edited copy to FinalCam album (original untouched)."

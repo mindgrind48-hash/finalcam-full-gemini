@@ -2,15 +2,20 @@
 import Foundation
 import SharedCore
 
-/// Thread-safe Swift 6 delegate bridging `AVCaptureMovieFileOutput` recording completion
-/// cleanly whether recording finishes before or after `waitForCompletion()` is awaited.
+/// Thread-safe Swift 6 delegate bridging `AVCaptureMovieFileOutput` recording start and completion
+/// cleanly, including autonomous stops (e.g. full disk or session interruption) before `stopVideoRecording()`.
 final class VideoRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URL, Error>?
     private var result: Result<URL, Error>?
-    private let onComplete: @Sendable () -> Void
+    private let onStart: @Sendable () -> Void
+    private let onComplete: @Sendable (Result<URL, Error>, Bool) -> Void
 
-    init(onComplete: @escaping @Sendable () -> Void) {
+    init(
+        onStart: @escaping @Sendable () -> Void = {},
+        onComplete: @escaping @Sendable (Result<URL, Error>, Bool) -> Void
+    ) {
+        self.onStart = onStart
         self.onComplete = onComplete
     }
 
@@ -29,6 +34,14 @@ final class VideoRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelega
 
     func fileOutput(
         _ output: AVCaptureFileOutput,
+        didStartRecordingTo fileURL: URL,
+        from connections: [AVCaptureConnection]
+    ) {
+        onStart()
+    }
+
+    func fileOutput(
+        _ output: AVCaptureFileOutput,
         didFinishRecordingTo outputFileURL: URL,
         from connections: [AVCaptureConnection],
         error: Error?
@@ -40,7 +53,7 @@ final class VideoRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelega
             if finishedSuccessfully {
                 finalResult = .success(outputFileURL)
             } else {
-                finalResult = .failure(CameraError.captureFailed(reason: error.localizedDescription))
+                finalResult = .failure(CameraError.videoRecordingFailed(reason: error.localizedDescription))
             }
         } else {
             finalResult = .success(outputFileURL)
@@ -52,7 +65,8 @@ final class VideoRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelega
         continuation = nil
         lock.unlock()
 
-        onComplete()
+        let wasAutonomousStop = (waiting == nil)
+        onComplete(finalResult, wasAutonomousStop)
         waiting?.resume(with: finalResult)
     }
 }

@@ -111,11 +111,18 @@ public enum CameraDiscoveryService {
     ) -> VideoCapabilities {
         var resolutions: [VideoResolutionPreset] = []
         for preset in VideoResolutionPreset.allCases {
-            let hasFormat = device.formats.contains { format in
+            let hasExactFormat = device.formats.contains { format in
                 let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-                return dims.width >= preset.targetWidth && dims.height >= preset.targetHeight
+                guard dims.width == preset.targetWidth && dims.height == preset.targetHeight else {
+                    return false
+                }
+                return VideoFrameRate.allCases.contains { fps in
+                    format.videoSupportedFrameRateRanges.contains { range in
+                        Double(fps.rawValue) >= range.minFrameRate - 0.5 && Double(fps.rawValue) <= range.maxFrameRate + 0.5
+                    }
+                }
             }
-            if hasFormat {
+            if hasExactFormat {
                 resolutions.append(preset)
             }
         }
@@ -355,5 +362,47 @@ public enum CameraDiscoveryService {
             return "\(Int(roundedToTenth.rounded()))×"
         }
         return String(format: "%.1f×", roundedToTenth)
+    }
+
+    /// Selects the highest-quality camera format matching the exact target resolution and frame rate,
+    /// preferring wide-color P3/HLG, cinematic stabilization, phase-detection AF, and higher sensor readout.
+    public static func selectBestVideoFormat(
+        for device: AVCaptureDevice,
+        resolution: VideoResolutionPreset,
+        frameRate: VideoFrameRate
+    ) -> AVCaptureDevice.Format? {
+        let targetFPS = Double(frameRate.rawValue)
+        let candidates = device.formats.filter { format in
+            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            guard dims.width == resolution.targetWidth,
+                  dims.height == resolution.targetHeight else {
+                return false
+            }
+            return format.videoSupportedFrameRateRanges.contains { range in
+                targetFPS >= range.minFrameRate - 0.5 && targetFPS <= range.maxFrameRate + 0.5
+            }
+        }
+        return candidates.max { lhs, rhs in
+            videoFormatQualityScore(lhs) < videoFormatQualityScore(rhs)
+        }
+    }
+
+    private static func videoFormatQualityScore(_ format: AVCaptureDevice.Format) -> Int {
+        var score = 0
+        if format.supportedColorSpaces.contains(.P3_D65) { score += 40 }
+        if format.supportedColorSpaces.contains(.HLG_BT2020) { score += 30 }
+        if format.isVideoStabilizationModeSupported(.cinematicExtended) {
+            score += 20
+        } else if format.isVideoStabilizationModeSupported(.cinematic) {
+            score += 15
+        } else if format.isVideoStabilizationModeSupported(.standard) {
+            score += 10
+        }
+        if format.autoFocusSystem == .phaseDetection { score += 15 }
+        let maxPhotoMP = format.supportedMaxPhotoDimensions
+            .map { Int($0.width) * Int($0.height) / 1_000_000 }
+            .max() ?? 0
+        score += min(maxPhotoMP, 48)
+        return score
     }
 }

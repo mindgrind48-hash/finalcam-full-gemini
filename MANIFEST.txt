@@ -50,6 +50,7 @@ Sources/FinalCam/Views/SettingsAndDiagnosticsView.swift
 Sources/FinalCam/Views/UpperControlDeckView.swift
 Sources/FinalCam/Views/ViewfinderFXOverlayView.swift
 Sources/FinalCam/Views/ViewfinderOverlays.swift
+Sources/ImageProcessing/ComputationalCaptureOrchestrator.swift
 Sources/ImageProcessing/CoreImagePipelineEngine.swift
 Sources/ImageProcessing/Depth/AIDepthEstimator.swift
 Sources/ImageProcessing/Depth/DepthRefocusEngine.swift
@@ -163,6 +164,9 @@ Tests/FinalCamTests/Phase20EditorAndFilmLookTests.swift
 Tests/FinalCamTests/Phase21VaultDepthBokehTests.swift
 Tests/FinalCamTests/Phase22DiagnosticsAndSettingsTests.swift
 Tests/FinalCamTests/Phase22FinalClosureTests.swift
+Tests/FinalCamTests/Phase2CameraCaptureBugFixTests.swift
+Tests/FinalCamTests/Phase3GalleryEditorModelLabTests.swift
+Tests/FinalCamTests/Phase4EngineWiringTests.swift
 Tests/FinalCamTests/PhotoFormatTests.swift
 Tests/FinalCamTests/PhotographicStyleTests.swift
 Tests/FinalCamTests/PortraitPhotographyTests.swift

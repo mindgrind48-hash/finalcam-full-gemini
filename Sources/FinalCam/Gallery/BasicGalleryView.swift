@@ -1,8 +1,11 @@
+@preconcurrency import AVFoundation
+import AVKit
 import CoreGraphics
 import SwiftUI
 import UIKit
 
-/// PhotoKit gallery browser showing FinalCam captures with metadata badges and non-destructive editor access.
+/// PhotoKit gallery browser showing FinalCam captures with video playback, failed-load recovery,
+/// pending video save retry, and non-destructive editor access.
 public struct BasicGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     let libraryService: PhotoLibraryService
@@ -10,6 +13,8 @@ public struct BasicGalleryView: View {
     @State private var assets: [GalleryAssetItem] = []
     @State private var selectedAsset: GalleryAssetItem?
     @State private var isLoading: Bool = true
+    @State private var pendingVideoCount: Int = 0
+    @State private var retryStatusMessage: String?
 
     private let columns = [
         GridItem(.flexible(), spacing: 2),
@@ -23,24 +28,67 @@ public struct BasicGalleryView: View {
 
     public var body: some View {
         NavigationStack {
-            Group {
-                if isLoading {
-                    ProgressView("Loading Photos...")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if assets.isEmpty {
-                    ContentUnavailableView(
-                        "No Photos Yet",
-                        systemImage: "photo.on.rectangle.angled",
-                        description: Text("Photos you capture in FinalCam will appear here.")
-                    )
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 2) {
-                            ForEach(assets) { asset in
-                                GalleryThumbnailCell(asset: asset, libraryService: libraryService)
-                                    .onTapGesture {
-                                        selectedAsset = asset
-                                    }
+            VStack(spacing: 0) {
+                if pendingVideoCount > 0 {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text("\(pendingVideoCount) video(s) failed to save")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Button("Retry") {
+                            Task {
+                                let res = await libraryService.retryPendingVideoSaves()
+                                retryStatusMessage = res.remaining == 0
+                                    ? "Saved \(res.saved) pending video(s)."
+                                    : "Saved \(res.saved); \(res.remaining) still pending."
+                                await reloadAssets()
+                            }
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.yellow)
+
+                        Button("Discard", role: .destructive) {
+                            Task {
+                                await libraryService.discardPendingVideoSaves()
+                                retryStatusMessage = nil
+                                await reloadAssets()
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.white.opacity(0.1))
+                }
+
+                if let retryStatusMessage {
+                    Text(retryStatusMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                }
+
+                Group {
+                    if isLoading {
+                        ProgressView("Loading Photos...")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if assets.isEmpty {
+                        ContentUnavailableView(
+                            "No Photos Yet",
+                            systemImage: "photo.on.rectangle.angled",
+                            description: Text("Photos and videos you capture in FinalCam will appear here.")
+                        )
+                    } else {
+                        ScrollView {
+                            LazyVGrid(columns: columns, spacing: 2) {
+                                ForEach(assets) { asset in
+                                    GalleryThumbnailCell(asset: asset, libraryService: libraryService)
+                                        .onTapGesture {
+                                            selectedAsset = asset
+                                        }
+                                }
                             }
                         }
                     }
@@ -74,6 +122,7 @@ public struct BasicGalleryView: View {
 
     private func reloadAssets() async {
         assets = await libraryService.fetchRecentAssets(limit: 120)
+        pendingVideoCount = await libraryService.pendingFailedVideoCount()
         isLoading = false
     }
 }
@@ -82,6 +131,7 @@ private struct GalleryThumbnailCell: View {
     let asset: GalleryAssetItem
     let libraryService: PhotoLibraryService
     @State private var image: UIImage?
+    @State private var loadFailed: Bool = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -90,6 +140,10 @@ private struct GalleryThumbnailCell: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+            } else if loadFailed {
+                Image(systemName: "photo.badge.exclamationmark")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if asset.isVideo {
                 Image(systemName: "video.fill")
@@ -103,10 +157,13 @@ private struct GalleryThumbnailCell: View {
         .aspectRatio(1, contentMode: .fit)
         .clipped()
         .task(id: asset.id) {
-            image = await libraryService.loadImage(
+            loadFailed = false
+            let loaded = await libraryService.loadImage(
                 for: asset.id,
                 targetSize: CGSize(width: 260, height: 260)
             )
+            image = loaded
+            loadFailed = (loaded == nil)
         }
     }
 }
@@ -118,6 +175,9 @@ private struct GalleryDetailView: View {
     let onGalleryUpdated: () -> Void
 
     @State private var fullImage: UIImage?
+    @State private var videoPlayer: AVPlayer?
+    @State private var isLoadingMedia: Bool = true
+    @State private var loadFailed: Bool = false
     @State private var showEditor: Bool = false
 
     var body: some View {
@@ -125,13 +185,31 @@ private struct GalleryDetailView: View {
             VStack(spacing: 0) {
                 ZStack {
                     Color.black.ignoresSafeArea()
-                    if let fullImage {
+                    if asset.isVideo, let videoPlayer {
+                        VideoPlayer(player: videoPlayer)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .onAppear { videoPlayer.play() }
+                            .onDisappear { videoPlayer.pause() }
+                    } else if let fullImage {
                         Image(uiImage: fullImage)
                             .resizable()
                             .scaledToFit()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
+                    } else if isLoadingMedia {
                         ProgressView()
+                    } else if loadFailed {
+                        VStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.largeTitle)
+                                .foregroundStyle(.yellow)
+                            Text("Unable to load \(asset.isVideo ? "video" : "photo").")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Button("Retry") {
+                                Task { await loadMedia() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
 
@@ -167,10 +245,7 @@ private struct GalleryDetailView: View {
                 }
             }
             .task(id: asset.id) {
-                fullImage = await libraryService.loadImage(
-                    for: asset.id,
-                    targetSize: CGSize(width: 2048, height: 2048)
-                )
+                await loadMedia()
             }
             .fullScreenCover(isPresented: $showEditor) {
                 PhotoEditorView(
@@ -181,5 +256,28 @@ private struct GalleryDetailView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func loadMedia() async {
+        isLoadingMedia = true
+        loadFailed = false
+        defer { isLoadingMedia = false }
+
+        if asset.isVideo {
+            if let item = await libraryService.loadVideoPlayerItem(for: asset.id) {
+                videoPlayer = AVPlayer(playerItem: item)
+            } else {
+                loadFailed = true
+            }
+        } else {
+            if let img = await libraryService.loadImage(
+                for: asset.id,
+                targetSize: CGSize(width: 2048, height: 2048)
+            ) {
+                fullImage = img
+            } else {
+                loadFailed = true
+            }
+        }
     }
 }

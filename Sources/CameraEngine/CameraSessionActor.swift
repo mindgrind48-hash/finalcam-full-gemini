@@ -7,6 +7,15 @@ import SharedCore
 /// Actor isolating all `AVCaptureSession` configuration, lifecycle, lens selection,
 /// zoom control, focus control, exposure/WB control, front-camera controls, photo capture
 /// (HEIF/JPEG/Bayer RAW/ProRAW), and video recording off the main thread.
+/// Live session lifecycle and autonomous recording events emitted by `CameraSessionActor`.
+public enum CameraSessionEvent: Sendable, Equatable {
+    case runtimeError(message: String)
+    case interrupted(reason: String)
+    case interruptionEnded
+    case recordingStarted
+    case recordingUnexpectedlyStopped(payload: RecordedVideoPayload?, errorMessage: String?)
+}
+
 public actor CameraSessionActor {
     public nonisolated let session: AVCaptureSession
 
@@ -29,6 +38,8 @@ public actor CameraSessionActor {
     private var frontResolutionPreset: FrontResolutionPreset = .standard
     private var activeVideoDelegate: VideoRecordingDelegate?
     private var recordingStartDate: Date?
+    private var sessionEventContinuation: AsyncStream<CameraSessionEvent>.Continuation?
+    private var sessionObservers: [NSObjectProtocol] = []
 
     public private(set) var currentPosition: CameraPosition = .back
     public private(set) var state: CameraSessionState = .idle
@@ -62,6 +73,7 @@ public actor CameraSessionActor {
             session.startRunning()
         }
 
+        installSessionObserversIfNeeded()
         let name = activeDevice?.localizedName ?? "Camera"
         state = .running(position: currentPosition, deviceName: name)
         refreshCapabilitiesSnapshot()
@@ -78,6 +90,7 @@ public actor CameraSessionActor {
         if session.isRunning {
             session.stopRunning()
         }
+        removeSessionObservers()
         state = .stopped
         AppLogger.camera.info("Camera session stopped")
         return state
@@ -101,7 +114,7 @@ public actor CameraSessionActor {
     /// Switches between Photo and Video capture modes safely (blocked while actively recording).
     public func setCaptureMode(_ mode: CaptureMode) throws -> CameraCapabilitiesSnapshot? {
         guard !isRecordingVideo else {
-            throw CameraError.captureFailed(reason: "Stop recording before switching capture mode.")
+            throw CameraError.videoRecordingFailed(reason: "Stop recording before switching capture mode.")
         }
         guard mode != captureMode else { return capabilities }
 
@@ -124,7 +137,7 @@ public actor CameraSessionActor {
         codec: VideoCodecOption? = nil
     ) throws -> CameraCapabilitiesSnapshot? {
         guard !isRecordingVideo else {
-            throw CameraError.captureFailed(reason: "Stop recording before changing video settings.")
+            throw CameraError.videoRecordingFailed(reason: "Stop recording before changing video settings.")
         }
         if let resolution { selectedVideoResolution = resolution }
         if let frameRate { selectedVideoFrameRate = frameRate }
@@ -140,7 +153,7 @@ public actor CameraSessionActor {
     /// Starts recording a video clip to a temporary `.mov` URL using the active codec and rotation.
     public func startVideoRecording() throws {
         guard captureMode == .video else {
-            throw CameraError.captureFailed(reason: "Switch to Video mode before recording.")
+            throw CameraError.videoRecordingFailed(reason: "Switch to Video mode before recording.")
         }
         guard isConfigured, session.isRunning else {
             throw CameraError.captureFailed(reason: "Camera session is not running.")
@@ -174,13 +187,20 @@ public actor CameraSessionActor {
         let filename = "FinalCam_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(6)).mov"
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
 
-        let delegate = VideoRecordingDelegate { [weak self] in
-            Task {
-                await self?.markVideoRecordingFinished()
+        let delegate = VideoRecordingDelegate(
+            onStart: { [weak self] in
+                Task {
+                    await self?.handleVideoRecordingStarted()
+                }
+            },
+            onComplete: { [weak self] result, wasAutonomousStop in
+                Task {
+                    await self?.handleVideoRecordingCompleted(result: result, wasAutonomousStop: wasAutonomousStop)
+                }
             }
-        }
+        )
         activeVideoDelegate = delegate
-        recordingStartDate = Date()
+        recordingStartDate = nil
         isRecordingVideo = true
         movieFileOutput.startRecording(to: tempURL, recordingDelegate: delegate)
         AppLogger.camera.info("Started video recording at \(self.selectedVideoResolution.displayLabel, privacy: .public) \(self.selectedVideoFrameRate.displayLabel, privacy: .public)")
@@ -190,7 +210,7 @@ public actor CameraSessionActor {
     public func stopVideoRecording() async throws -> RecordedVideoPayload {
         guard let delegate = activeVideoDelegate else {
             isRecordingVideo = false
-            throw CameraError.captureFailed(reason: "No active video recording to stop.")
+            throw CameraError.videoRecordingFailed(reason: "No active video recording to stop.")
         }
 
         let startDate = recordingStartDate ?? Date()
@@ -218,14 +238,131 @@ public actor CameraSessionActor {
         )
     }
 
-    private func markVideoRecordingFinished() {
+    /// Returns a live stream of session errors, interruptions, and recording lifecycle transitions.
+    public func makeSessionEventStream() -> AsyncStream<CameraSessionEvent> {
+        sessionEventContinuation?.finish()
+        return AsyncStream { continuation in
+            self.sessionEventContinuation = continuation
+        }
+    }
+
+    private func handleVideoRecordingStarted() {
+        recordingStartDate = Date()
+        isRecordingVideo = true
+        sessionEventContinuation?.yield(.recordingStarted)
+    }
+
+    private func handleVideoRecordingCompleted(result: Result<URL, Error>, wasAutonomousStop: Bool) {
+        let startDate = recordingStartDate ?? Date()
         isRecordingVideo = false
+        guard wasAutonomousStop else { return }
+
+        activeVideoDelegate = nil
+        recordingStartDate = nil
+        let elapsed = max(0.0, Date().timeIntervalSince(startDate))
+        let caps = capabilities?.video ?? VideoCapabilities()
+
+        switch result {
+        case .success(let url):
+            let payload = RecordedVideoPayload(
+                fileURL: url,
+                durationSeconds: elapsed,
+                recordedAt: Date(),
+                resolution: caps.activeResolution,
+                frameRate: caps.activeFrameRate,
+                codec: caps.activeCodec
+            )
+            sessionEventContinuation?.yield(.recordingUnexpectedlyStopped(payload: payload, errorMessage: nil))
+        case .failure(let error):
+            sessionEventContinuation?.yield(.recordingUnexpectedlyStopped(payload: nil, errorMessage: error.localizedDescription))
+        }
+    }
+
+    private func installSessionObserversIfNeeded() {
+        guard sessionObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let runtimeObs = center.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] note in
+            let err = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+            let message = err?.localizedDescription ?? "Camera session encountered a runtime error."
+            Task { await self?.handleSessionRuntimeError(message: message) }
+        }
+        let interruptObs = center.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] note in
+            let reasonRaw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+            let reasonText: String
+            switch reasonRaw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)) {
+            case .videoDeviceNotAvailableInBackground:
+                reasonText = "Camera paused in background."
+            case .audioDeviceInUseByAnotherClient:
+                reasonText = "Audio device is in use by another app."
+            case .videoDeviceInUseByAnotherClient:
+                reasonText = "Camera is in use by another app."
+            case .videoDeviceNotAvailableWithMultipleForegroundApps:
+                reasonText = "Camera unavailable in Split View."
+            case .videoDeviceNotAvailableDueToSystemPressure:
+                reasonText = "Camera paused due to system thermal pressure."
+            default:
+                reasonText = "Camera session was interrupted."
+            }
+            Task { await self?.handleSessionInterrupted(reason: reasonText) }
+        }
+        let endedObs = center.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] _ in
+            Task { await self?.handleSessionInterruptionEnded() }
+        }
+        sessionObservers = [runtimeObs, interruptObs, endedObs]
+    }
+
+    private func removeSessionObservers() {
+        let center = NotificationCenter.default
+        for obs in sessionObservers {
+            center.removeObserver(obs)
+        }
+        sessionObservers.removeAll()
+    }
+
+    private func handleSessionRuntimeError(message: String) {
+        AppLogger.camera.error("AVCaptureSession runtime error: \(message, privacy: .public)")
+        state = .failed(message: message)
+        sessionEventContinuation?.yield(.runtimeError(message: message))
+        if !session.isRunning && isConfigured {
+            session.startRunning()
+            if session.isRunning {
+                let name = activeDevice?.localizedName ?? "Camera"
+                state = .running(position: currentPosition, deviceName: name)
+            }
+        }
+    }
+
+    private func handleSessionInterrupted(reason: String) {
+        AppLogger.camera.warning("AVCaptureSession interrupted: \(reason, privacy: .public)")
+        state = .failed(message: reason)
+        sessionEventContinuation?.yield(.interrupted(reason: reason))
+    }
+
+    private func handleSessionInterruptionEnded() {
+        AppLogger.camera.info("AVCaptureSession interruption ended")
+        let name = activeDevice?.localizedName ?? "Camera"
+        if session.isRunning {
+            state = .running(position: currentPosition, deviceName: name)
+        }
+        sessionEventContinuation?.yield(.interruptionEnded)
     }
 
     /// Switches between rear and front cameras dynamically.
     public func toggleCameraPosition() throws -> CameraSessionState {
         guard !isRecordingVideo else {
-            throw CameraError.captureFailed(reason: "Stop recording before switching cameras.")
+            throw CameraError.videoRecordingFailed(reason: "Stop recording before switching cameras.")
         }
         let nextPosition = currentPosition.toggled
         try configureSession(for: nextPosition, preferredDeviceID: nil)
@@ -242,7 +379,7 @@ public actor CameraSessionActor {
     /// Switches to a specific discovered virtual or physical lens by `AVCaptureDevice.uniqueID`.
     public func selectLens(uniqueID: String) throws -> CameraSessionState {
         guard !isRecordingVideo else {
-            throw CameraError.captureFailed(reason: "Stop recording before changing lenses.")
+            throw CameraError.videoRecordingFailed(reason: "Stop recording before changing lenses.")
         }
         let discovered = CameraDiscoveryService.discoverDevices(for: currentPosition)
         guard let target = discovered.first(where: { $0.uniqueID == uniqueID }) else {
@@ -870,9 +1007,35 @@ public actor CameraSessionActor {
             AVVideoCodecKey: (effectiveFormat == .heif ? AVVideoCodecType.hevc : AVVideoCodecType.jpeg)
         ]
 
+        let wasManualExposure = (currentExposureMode == .lockedManual)
+        let savedManualISO = device.iso
+        let savedManualDuration = device.exposureDuration
+        let minDurSec = max(1e-5, device.activeFormat.minExposureDuration.seconds)
+        let maxDurSec = max(minDurSec, device.activeFormat.maxExposureDuration.seconds)
+        let clampedISO = ExposureController.clampedISO(
+            savedManualISO,
+            minISO: device.activeFormat.minISO,
+            maxISO: device.activeFormat.maxISO
+        )
+
         for chunk in chunks {
-            let bracketedSettings = chunk.evOffsets.map { ev in
-                AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: ev)
+            let bracketedSettings: [AVCaptureBracketedStillImageSettings] = chunk.evOffsets.map { ev in
+                if wasManualExposure, device.isExposureModeSupported(.custom) {
+                    let baseSec = savedManualDuration.seconds.isFinite && savedManualDuration.seconds > 0
+                        ? savedManualDuration.seconds : (1.0 / 60.0)
+                    let scaledSec = ExposureController.clampedDuration(
+                        baseSec * pow(2.0, Double(ev)),
+                        minSeconds: minDurSec,
+                        maxSeconds: maxDurSec
+                    )
+                    let durCM = CMTime(seconds: scaledSec, preferredTimescale: 1_000_000)
+                    return AVCaptureManualExposureBracketedStillImageSettings.manualExposureSettings(
+                        exposureDuration: durCM,
+                        iso: clampedISO
+                    )
+                } else {
+                    return AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: ev)
+                }
             }
             let settings = AVCapturePhotoBracketSettings(
                 rawPixelFormatType: 0,
@@ -901,6 +1064,17 @@ public actor CameraSessionActor {
                 self.photoOutput.capturePhoto(with: settings, delegate: delegate)
             }
             allFrames.append(contentsOf: chunkFrames)
+        }
+
+        if wasManualExposure, device.isExposureModeSupported(.custom) {
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.setExposureModeCustom(duration: savedManualDuration, iso: clampedISO, completionHandler: nil)
+                currentExposureMode = .lockedManual
+            } catch {
+                AppLogger.camera.warning("Failed to restore manual exposure after bracket: \(error.localizedDescription, privacy: .public)")
+            }
         }
 
         return BracketCaptureResult(
@@ -952,6 +1126,8 @@ public actor CameraSessionActor {
     }
 
     private func makePhotoSettings(for format: PhotoFormatOption) throws -> (AVCapturePhotoSettings, PhotoFormatOption) {
+        let settings: AVCapturePhotoSettings
+        let resolvedFormat: PhotoFormatOption
         switch format {
         case .appleProRAW:
             guard photoOutput.isAppleProRAWSupported,
@@ -961,7 +1137,8 @@ public actor CameraSessionActor {
                   }) else {
                 throw CameraError.unsupportedFormat(reason: "Apple ProRAW is not supported on the active lens.")
             }
-            return (AVCapturePhotoSettings(rawPixelFormatType: proRAWPixelFormat), .appleProRAW)
+            settings = AVCapturePhotoSettings(rawPixelFormatType: proRAWPixelFormat)
+            resolvedFormat = .appleProRAW
 
         case .bayerRAW:
             guard let bayerPixelFormat = photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
@@ -969,17 +1146,41 @@ public actor CameraSessionActor {
             }) else {
                 throw CameraError.unsupportedFormat(reason: "Bayer RAW is not supported on the active lens.")
             }
-            return (AVCapturePhotoSettings(rawPixelFormatType: bayerPixelFormat), .bayerRAW)
+            settings = AVCapturePhotoSettings(rawPixelFormatType: bayerPixelFormat)
+            resolvedFormat = .bayerRAW
 
         case .heif:
             if photoOutput.availablePhotoCodecTypes.contains(.hevc) {
-                return (AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc]), .heif)
+                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+                resolvedFormat = .heif
+            } else {
+                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+                resolvedFormat = .jpeg
             }
-            return (AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg]), .jpeg)
 
         case .jpeg:
-            return (AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg]), .jpeg)
+            settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            resolvedFormat = .jpeg
         }
+
+        // Request full sensor resolution configured on photoOutput for all still captures.
+        let maxDims = photoOutput.maxPhotoDimensions
+        if maxDims.width > 0 && maxDims.height > 0 {
+            settings.maxPhotoDimensions = maxDims
+        }
+        // Wire native depth & matte delivery whenever supported on non-RAW photo settings.
+        if !resolvedFormat.isRawContainer && photoOutput.isDepthDataDeliveryEnabled {
+            settings.isDepthDataDeliveryEnabled = true
+            settings.embedsDepthDataInPhoto = true
+            if photoOutput.isPortraitEffectsMatteDeliveryEnabled {
+                settings.isPortraitEffectsMatteDeliveryEnabled = true
+                settings.embedsPortraitEffectsMatteInPhoto = true
+            }
+            if !photoOutput.enabledSemanticSegmentationMatteTypes.isEmpty {
+                settings.enabledSemanticSegmentationMatteTypes = photoOutput.enabledSemanticSegmentationMatteTypes
+            }
+        }
+        return (settings, resolvedFormat)
     }
 
     private func removeDelegate(for uniqueID: Int64) {
@@ -1000,17 +1201,11 @@ public actor CameraSessionActor {
         selectedVideoFrameRate = videoCaps.activeFrameRate
         selectedVideoCodec = videoCaps.activeCodec
 
-        let targetFPS = Double(selectedVideoFrameRate.rawValue)
-        let matchingFormat = device.formats.first { format in
-            let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            guard dims.width == selectedVideoResolution.targetWidth,
-                  dims.height == selectedVideoResolution.targetHeight else {
-                return false
-            }
-            return format.videoSupportedFrameRateRanges.contains { range in
-                targetFPS >= range.minFrameRate - 0.5 && targetFPS <= range.maxFrameRate + 0.5
-            }
-        }
+        let matchingFormat = CameraDiscoveryService.selectBestVideoFormat(
+            for: device,
+            resolution: selectedVideoResolution,
+            frameRate: selectedVideoFrameRate
+        )
 
         if let matchingFormat {
             do {
@@ -1217,6 +1412,11 @@ public actor CameraSessionActor {
                 photoOutput.maxPhotoDimensions = maxDimensions
             }
             photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
+            photoOutput.isDepthDataDeliveryEnabled = photoOutput.isDepthDataDeliverySupported
+            if photoOutput.isDepthDataDeliveryEnabled {
+                photoOutput.isPortraitEffectsMatteDeliveryEnabled = photoOutput.isPortraitEffectsMatteDeliverySupported
+                photoOutput.enabledSemanticSegmentationMatteTypes = photoOutput.availableSemanticSegmentationMatteTypes
+            }
         } else {
             if session.outputs.contains(photoOutput) {
                 session.removeOutput(photoOutput)
@@ -1284,6 +1484,23 @@ public actor CameraSessionActor {
 
         session.commitConfiguration()
         needsCommit = false
+
+        // Keep hardware exposure, focus, and white balance synchronized with reset auto UI state.
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
+        } catch {
+            AppLogger.camera.warning("Unable to reset hardware auto controls after lens/mode switch: \(error.localizedDescription, privacy: .public)")
+        }
 
         if captureMode == .video {
             try? applyActiveVideoFormat()
